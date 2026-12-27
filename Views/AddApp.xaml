@@ -1,78 +1,53 @@
-﻿<Window
-    x:Class="Elite_Dangerous_Addon_Launcher_V2.Views.AddApp"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="clr-namespace:Elite_Dangerous_Addon_Launcher_V2"
-    Title="Add App"
-    SizeToContent="WidthAndHeight"
-    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
-    TextElement.Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
-        Background="{DynamicResource MaterialDesign.Brush.Background}"
-        TextElement.FontWeight="Regular"
-        TextElement.FontSize="12"
-        FontFamily="{materialDesign:MaterialDesignFont}"
-   
-    TextOptions.TextFormattingMode="Ideal" 
-    TextOptions.TextRenderingMode="Auto"        
-    UseLayoutRounding="True"
-   >
+<Window x:Class="Elite_Dangerous_Addon_Launcher_V2.Views.AddApp"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource DialogWindow}" Title="{Binding Title}">
+    <StackPanel Margin="24">
+        <UniformGrid Columns="2" Margin="0,0,-8,0">
+            <RadioButton Style="{StaticResource Choice}" Margin="0,0,8,0" Content="Program"
+                         IsChecked="{Binding Kind, Converter={StaticResource Is}, ConverterParameter=Program}" />
+            <RadioButton Style="{StaticResource Choice}" Margin="0,0,8,0" Content="Website or link"
+                         IsChecked="{Binding Kind, Converter={StaticResource Is}, ConverterParameter=Website}" />
+        </UniformGrid>
 
-    
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
+        <StackPanel Visibility="{Binding IsProgram, Converter={StaticResource VisibleWhen}}">
+            <Label Style="{StaticResource FieldLabel}" Content="_Program" Target="{Binding ElementName=ProgramBox}" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Browse…" Click="Browse_Click" Margin="8,0,0,0" />
+                <TextBox x:Name="ProgramBox" Style="{StaticResource Field}" AutomationProperties.Name="Program" Text="{Binding ProgramPath, UpdateSourceTrigger=PropertyChanged}" />
+            </DockPanel>
+        </StackPanel>
 
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <StackPanel Visibility="{Binding IsProgram, Converter={StaticResource VisibleWhen}, ConverterParameter=not}">
+            <Label Style="{StaticResource FieldLabel}" Content="_Address" Target="{Binding ElementName=UrlBox}" />
+            <TextBox x:Name="UrlBox" Style="{StaticResource Field}" AutomationProperties.Name="Address" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
 
-            <Label Grid.Row="0" Grid.Column="0" Content="Application Name" Margin="0,0,4,0" VerticalAlignment="Bottom" HorizontalAlignment="Right"/>
-            <TextBox x:Name="Tb_App_Name" Grid.Row="0" Grid.Column="1" Margin="0,10,0,0" Width="260" HorizontalAlignment="Center" VerticalAlignment="Top"/>
+        <Label Style="{StaticResource FieldLabel}" Content="_Name" Target="{Binding ElementName=NameBox}" />
+        <TextBox x:Name="NameBox" Style="{StaticResource Field}" AutomationProperties.Name="Name" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
 
-            <Label Grid.Row="1" Grid.Column="0" Content="Application Path" Margin="17,0,4,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBox x:Name="Tb_AppPath" Grid.Column="1" Margin="10,0,10,0" Width="260" VerticalAlignment="Center" Grid.Row="1"/>
-            <Button x:Name="Bt_BrowsePath" Grid.Row="1" Grid.Column="2" Content="Browse.." Click="Bt_BrowsePath_Click" Width="80" Margin="10,0,10,0"/>
-
-            <CheckBox x:Name="CheckBox1" Grid.Row="2" Grid.Column="2" Content="Autorun" Margin="10,10,0,0" HorizontalAlignment="Left" Visibility="Hidden" Checked="CheckBox1_Checked" Unchecked="CheckBox1_Unchecked"/>
-            <CheckBox x:Name="CheckBox2" Grid.Row="3" Grid.Column="2" Content="Autoexit" Margin="10,10,0,0" HorizontalAlignment="Left" Visibility="Hidden" Checked="CheckBox2_Checked" Unchecked="CheckBox2_Unchecked"/>
-            <CheckBox x:Name="CheckBox3" Grid.Row="4" Grid.Column="2" Content="VR" Margin="10,10,0,0" HorizontalAlignment="Left" Visibility="Hidden" Checked="CheckBox3_Checked" Unchecked="CheckBox3_Unchecked"/>
-            <Label Grid.Row="2" Grid.Column="0" Content="Application Args" Margin="15,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBox x:Name="Tb_App_Args" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Center" Width="260" TextChanged="Tb_App_Args_TextChanged" VerticalAlignment="Center"/>
-
-            <Label Grid.Row="3" Grid.Column="0" Content="Installation URL" Margin="20,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBox x:Name="Tb_InstallationURL" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Center" Width="260" VerticalAlignment="Center"/>
-
-            <Label Grid.Row="4" Grid.Column="0" Content="Executable Name" Margin="10,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBox x:Name="Tb_AppExeName" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Center" Width="260" TextChanged="Tb_AppExeName_TextChanged" VerticalAlignment="Center"/>
-
-            <Label Grid.Row="5" Grid.Column="0" Content="WebApp URL" Margin="0,0,4,0" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-            <TextBox x:Name="Tb_WebApURL" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Center" Width="260" VerticalAlignment="Center"/>
-
-            <CheckBox x:Name="Cb_Enable" Grid.Row="6" Grid.Column="0" Content="Enable?" Margin="10,10,0,0" HorizontalAlignment="Left" Width="103"/>
-
-            <Label Grid.Row="6" Grid.Column="1" Content="Launch Delay (seconds)" Margin="0,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-            <TextBox x:Name="Tb_LaunchDelay" Grid.Row="6" Grid.Column="2" Width="80" Margin="10,0,10,0"
-                     VerticalAlignment="Center" HorizontalAlignment="Left"
-                     materialDesign:HintAssist.Hint="0"
-                     PreviewTextInput="Tb_LaunchDelay_PreviewTextInput"/>
-
-            <StackPanel Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Center">
-                <Button x:Name="button1" Content="Save.." Click="addApp" Margin="0,0,0,5"/>
-                <Button x:Name="button2" Content="Cancel" Margin="10,0,0,5" Click="cancelButton"/>
+        <StackPanel Visibility="{Binding IsProgram, Converter={StaticResource VisibleWhen}}">
+            <Label Style="{StaticResource FieldLabel}" Content="A_rguments (optional)" Target="{Binding ElementName=ArgsBox}" />
+            <TextBox x:Name="ArgsBox" Style="{StaticResource Field}" AutomationProperties.Name="Arguments, optional" Text="{Binding Args, UpdateSourceTrigger=PropertyChanged}" />
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0" Visibility="{Binding IsEdLaunch, Converter={StaticResource VisibleWhen}}">
+                <CheckBox Style="{StaticResource Switch}" Content="Start game" IsChecked="{Binding AutoRun}" Margin="0,0,20,0" />
+                <CheckBox Style="{StaticResource Switch}" Content="Quit launcher after" IsChecked="{Binding AutoQuit}" Margin="0,0,20,0" />
+                <CheckBox Style="{StaticResource Switch}" Content="VR" IsChecked="{Binding Vr}" />
             </StackPanel>
+        </StackPanel>
 
-            <TextBox x:Name="Tb_AppFileToken" Visibility="Collapsed"/>
-        </Grid>
-    
+        <Label Style="{StaticResource FieldLabel}" Content="_Wait before starting the next app (seconds)" Target="{Binding ElementName=DelayBox}" />
+        <TextBox x:Name="DelayBox" Style="{StaticResource Field}" AutomationProperties.Name="Seconds to wait before starting the next app" Width="80" HorizontalAlignment="Left"
+                 Text="{Binding LaunchDelay, UpdateSourceTrigger=PropertyChanged}" />
+
+        <Label Style="{StaticResource FieldLabel}" Content="_Download page (optional)" Target="{Binding ElementName=DownloadBox}" />
+        <TextBox x:Name="DownloadBox" Style="{StaticResource Field}" AutomationProperties.Name="Download page, optional" Text="{Binding DownloadPage, UpdateSourceTrigger=PropertyChanged}" />
+
+        <TextBlock Style="{StaticResource ErrorText}" Text="{Binding Error}" Visibility="{Binding Error, Converter={StaticResource VisibleWhen}}" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Content="Cancel" IsCancel="True" />
+            <Button Style="{StaticResource AccentButton}" Content="{Binding SaveLabel}" IsDefault="True" Click="Save_Click" Margin="8,0,0,0" />
+        </StackPanel>
+    </StackPanel>
 </Window>

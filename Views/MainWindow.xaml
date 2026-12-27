@@ -1,213 +1,285 @@
-<Window
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:md="clr-namespace:MaterialDesignThemes.Wpf;assembly=MaterialDesignThemes.Wpf"
-    xmlns:local="clr-namespace:Elite_Dangerous_Addon_Launcher_V2"
-    x:Name="Main"
-    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
-    xmlns:dd="clr-namespace:GongSolutions.Wpf.DragDrop;assembly=GongSolutions.Wpf.DragDrop"
-    xmlns:av="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="av"
-    x:Class="Elite_Dangerous_Addon_Launcher_V2.Views.MainWindow"
-    Title="{Binding ApplicationVersion, StringFormat='ED AddOn Helper v{0}'}"
-    Width="845"
-    MinWidth="741"
-    SizeToContent="Height"
-    MinHeight="300"
-    MaxHeight="900"
-    TextElement.Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
-    Background="{DynamicResource MaterialDesign.Brush.Background}"
-    TextElement.FontWeight="Regular"
-    TextElement.FontSize="13"
-    TextOptions.TextFormattingMode="Ideal"
-    TextOptions.TextRenderingMode="Auto"
-    FontFamily="{DynamicResource MaterialDesignFont}">
+<Window x:Class="Elite_Dangerous_Addon_Launcher_V2.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Elite_Dangerous_Addon_Launcher_V2"
+        xmlns:h="clr-namespace:Elite_Dangerous_Addon_Launcher_V2.Helpers"
+        xmlns:md="http://materialdesigninxaml.net/winfx/xaml/themes"
+        xmlns:dd="clr-namespace:GongSolutions.Wpf.DragDrop;assembly=GongSolutions.Wpf.DragDrop"
+        Style="{StaticResource AppWindow}"
+        Title="Elite Dangerous Addon Launcher"
+        Width="980" Height="640" MinWidth="760" MinHeight="460"
+        WindowStartupLocation="CenterScreen">
 
     <Window.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <materialDesign:BundledTheme BaseTheme="Light" />
-            </ResourceDictionary.MergedDictionaries>
+        <h:BindingProxy x:Key="Vm" Data="{Binding}" />
 
-            <ContextMenu x:Key="myContextMenu">
-                <MenuItem Header="Copy to profile..."
-                          ItemsSource="{Binding Source={x:Static local:AppState.Instance}, Path=OtherProfiles}">
-                    <MenuItem.ItemContainerStyle>
-                        <Style TargetType="{x:Type MenuItem}">
-                            <Setter Property="Header" Value="{Binding Name}"/>
-                            <EventSetter Event="Click" Handler="ProfileMenuItem_Click"/>
-                        </Style>
-                    </MenuItem.ItemContainerStyle>
-                </MenuItem>
-            </ContextMenu>
-        </ResourceDictionary>
+        <ContextMenu x:Key="AppMenu" FontFamily="{StaticResource AppFont}">
+            <MenuItem Header="Launch only this" Command="{Binding Data.LaunchSingleCommand, Source={StaticResource Vm}}" CommandParameter="{Binding}" />
+            <MenuItem Header="Edit…" Command="{Binding Data.EditAppCommand, Source={StaticResource Vm}}" CommandParameter="{Binding}" />
+            <MenuItem Header="Copy to profile" ItemsSource="{Binding Data.OtherProfiles, Source={StaticResource Vm}}">
+                <MenuItem.ItemContainerStyle>
+                    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                        <Setter Property="Header" Value="{Binding Name}" />
+                        <Setter Property="Command" Value="{Binding Data.CopyAppToProfileCommand, Source={StaticResource Vm}}" />
+                        <Setter Property="CommandParameter" Value="{Binding}" />
+                    </Style>
+                </MenuItem.ItemContainerStyle>
+            </MenuItem>
+            <Separator />
+            <MenuItem Header="Move up" InputGestureText="Alt+Up" Command="{Binding Data.MoveAppUpCommand, Source={StaticResource Vm}}" CommandParameter="{Binding}" />
+            <MenuItem Header="Move down" InputGestureText="Alt+Down" Command="{Binding Data.MoveAppDownCommand, Source={StaticResource Vm}}" CommandParameter="{Binding}" />
+            <Separator />
+            <MenuItem Header="Remove…" InputGestureText="Delete" Command="{Binding Data.RemoveAppCommand, Source={StaticResource Vm}}" CommandParameter="{Binding}" />
+        </ContextMenu>
+
+        <ContextMenu x:Key="ProfileMenu" FontFamily="{StaticResource AppFont}" DataContext="{Binding Data, Source={StaticResource Vm}}">
+            <MenuItem Header="Use as default" IsChecked="{Binding CurrentProfile.IsDefault, Mode=OneWay}" Command="{Binding ToggleDefaultProfileCommand}" />
+            <Separator />
+            <MenuItem Header="Rename…" Command="{Binding RenameProfileCommand}" />
+            <MenuItem Header="Duplicate…" Command="{Binding DuplicateProfileCommand}" />
+            <MenuItem Header="Delete…" Command="{Binding DeleteProfileCommand}" />
+        </ContextMenu>
+
+        <!-- One step in the launch sequence -->
+        <DataTemplate x:Key="AppTemplate" DataType="{x:Type local:MyApp}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="48" />
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Grid Width="34" Height="26" HorizontalAlignment="Left">
+                    <Border x:Name="Step" BorderBrush="{DynamicResource Muted}" BorderThickness="1.5" Margin="4,0" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <SkewTransform AngleX="-22" />
+                        </Border.RenderTransform>
+                    </Border>
+                    <TextBlock x:Name="StepNumber" Text="{Binding LaunchNumber}" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+
+                <Grid x:Name="IconArea" Grid.Column="1" Width="32" Height="32" HorizontalAlignment="Left">
+                    <md:PackIcon x:Name="Fallback" Kind="ApplicationOutline" Width="26" Height="26" Foreground="{DynamicResource Muted}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                    <Image x:Name="AppImage" RenderOptions.BitmapScalingMode="HighQuality">
+                        <Image.Source>
+                            <MultiBinding Converter="{StaticResource AppIcon}">
+                                <Binding Path="Path" />
+                                <Binding Path="ExeName" />
+                                <Binding Path="WebAppURL" />
+                            </MultiBinding>
+                        </Image.Source>
+                    </Image>
+                </Grid>
+
+                <StackPanel x:Name="Words" Grid.Column="2" VerticalAlignment="Center" Margin="4,0,16,0">
+                    <TextBlock Text="{Binding Name}" FontSize="16" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                    <TextBlock x:Name="DetailText" Text="{Binding Detail}" FontSize="13" Margin="0,2,0,0" ToolTip="{Binding Detail}"
+                               Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <TextBlock x:Name="Status" Grid.Column="3" Text="{Binding StatusText}" VerticalAlignment="Center" Margin="0,0,20,0"
+                           Foreground="{DynamicResource Live}" />
+
+                <CheckBox Grid.Column="4" Style="{StaticResource Switch}" IsChecked="{Binding IsEnabled}" Margin="0,0,12,0"
+                          ToolTip="Include when launching this profile"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Include {0}'}" />
+
+                <Button Grid.Column="5" Style="{StaticResource IconButton}" h:MenuButton.OpensMenu="True"
+                        ContextMenu="{StaticResource AppMenu}" ToolTip="More"
+                        AutomationProperties.Name="{Binding Name, StringFormat='More for {0}'}">
+                    <md:PackIcon Kind="DotsHorizontal" Width="22" Height="22" />
+                </Button>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Source, ElementName=AppImage}" Value="{x:Null}">
+                    <Setter TargetName="Fallback" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsWebsite}" Value="True">
+                    <Setter TargetName="Fallback" Property="Kind" Value="Web" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                    <Setter TargetName="Step" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="StepNumber" Property="Visibility" Value="Hidden" />
+                    <Setter TargetName="IconArea" Property="Opacity" Value="0.45" />
+                    <Setter TargetName="Words" Property="Opacity" Value="0.65" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LaunchState}" Value="Started">
+                    <Setter TargetName="Step" Property="Background" Value="{DynamicResource Live}" />
+                    <Setter TargetName="Step" Property="BorderBrush" Value="{DynamicResource Live}" />
+                    <Setter TargetName="StepNumber" Property="Foreground" Value="{DynamicResource OnLive}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                    <Setter TargetName="Step" Property="Background" Value="{DynamicResource Live}" />
+                    <Setter TargetName="Step" Property="BorderBrush" Value="{DynamicResource Live}" />
+                    <Setter TargetName="StepNumber" Property="Foreground" Value="{DynamicResource OnLive}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LaunchState}" Value="Starting">
+                    <Setter TargetName="Step" Property="Background" Value="{DynamicResource Accent}" />
+                    <Setter TargetName="Step" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                    <Setter TargetName="StepNumber" Property="Foreground" Value="{DynamicResource OnAccent}" />
+                    <Setter TargetName="Status" Property="Foreground" Value="{DynamicResource AccentText}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LaunchState}" Value="Failed">
+                    <Setter TargetName="Step" Property="Background" Value="Transparent" />
+                    <Setter TargetName="Step" Property="BorderBrush" Value="{DynamicResource Danger}" />
+                    <Setter TargetName="StepNumber" Property="Foreground" Value="{DynamicResource Danger}" />
+                    <Setter TargetName="Status" Property="Foreground" Value="{DynamicResource Danger}" />
+                    <Setter TargetName="DetailText" Property="Foreground" Value="{DynamicResource Danger}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Row="0" Orientation="Vertical" Margin="10,10,2,2">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
+        <!-- Profiles -->
+        <DockPanel Background="{DynamicResource Side}">
+            <Image DockPanel.Dock="Top" Source="/app.png" Height="64" Margin="20,16,20,20" HorizontalAlignment="Left"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
 
-                <Button x:Name="Bt_AddApp" Grid.Column="0" Content="Add App" Width="131" Margin="0,0,10,0"
-                    Click="Bt_AddApp_Click_1" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                <Button Grid.Column="1" Content="Toggle Theme" Click="ToggleThemeButton_Click"
-                    Style="{DynamicResource MaterialDesignRaisedButton}" Margin="0,0,10,0" Width="131" />
+            <Button DockPanel.Dock="Bottom" Style="{StaticResource QuietButton}" Command="{Binding ToggleSettingsCommand}" AutomationProperties.Name="Settings"
+                    HorizontalContentAlignment="Left" Margin="8,4,8,12">
+                <StackPanel Orientation="Horizontal">
+                    <md:PackIcon Kind="CogOutline" Width="20" Height="20" Margin="0,0,10,0" />
+                    <TextBlock Text="Settings" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
 
-                <TextBlock Grid.Column="2" Text="Profile:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <ComboBox x:Name="Cb_Profiles" Grid.Column="3"
-                      ItemsSource="{Binding Profiles}"
-                      SelectedItem="{Binding CurrentProfile}"
-                      DisplayMemberPath="Name"
-                      Width="137" Margin="0,0,10,0" />
-                <CheckBox x:Name="DefaultCheckBox" Grid.Column="4" Content="Default"
-                      DataContext="{Binding CurrentProfile}"
-                      IsChecked="{Binding IsDefault, Mode=TwoWay}"
-                      Margin="0,0,10,0" Height="15"
-                      Checked="DefaultCheckbox_Checked"
-                      Unchecked="CheckBox_Unchecked" />
-                <Button x:Name="Btn_Launch" Grid.Column="5" Content="Launch"
-                    Command="{Binding LaunchAllCommand}"
-                    IsEnabled="{Binding IsLaunchButtonEnabled}"
-                    Style="{DynamicResource MaterialDesignRaisedButton}"
-                    Margin="0,0,10,0"
-                    MinWidth="106" HorizontalAlignment="Right" />
-            </Grid>
-
-            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                <Expander Header="Profiles.." Width="200">
-                    <StackPanel>
-                        <Button x:Name="Bt_AddProfile" Content="Add Profile" Click="Bt_AddProfile_Click_1" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Bt_RemoveProfile" Content="Remove Profile" Click="Bt_RemoveProfile_Click_1" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Bt_CopyProfile" Content="Copy Profile" Click="Bt_CopyProfile_Click" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Bt_RenameProfile" Content="Rename Profile" Click="Bt_RenameProfile_Click" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Btn_Import" Content="Import" Click="ImportProfiles" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Btn_Export" Content="Export" Click="ExportProfiles" Style="{DynamicResource MaterialDesignRaisedButton}" />
-                        <Button x:Name="Logs" Content="Logs" Click="Btn_ShowLogs" Style="{DynamicResource MaterialDesignRaisedButton}" />
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Bottom" Style="{StaticResource QuietButton}" Command="{Binding AddProfileCommand}" AutomationProperties.Name="New profile"
+                        HorizontalContentAlignment="Left" Margin="8,4,8,0">
+                    <StackPanel Orientation="Horizontal">
+                        <md:PackIcon Kind="Plus" Width="20" Height="20" Margin="0,0,10,0" />
+                        <TextBlock Text="New profile" VerticalAlignment="Center" />
                     </StackPanel>
-                </Expander>
+                </Button>
+                <ListBox Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource ProfileItem}" Margin="8,0"
+                         ItemsSource="{Binding Profiles}" SelectedItem="{Binding CurrentProfile}"
+                         AutomationProperties.Name="Profiles">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <md:PackIcon DockPanel.Dock="Right" Kind="Star" Width="16" Height="16" VerticalAlignment="Center"
+                                             ToolTip="Default profile" AutomationProperties.Name="Default profile"
+                                             Visibility="{Binding IsDefault, Converter={StaticResource VisibleWhen}}" />
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </DockPanel>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox x:Name="CloseAllAppsCheckbox" Content="Close apps on Exit"
-                          IsChecked="{Binding CloseAllAppsOnExit, Mode=TwoWay}"
-                          Margin="10,0,10,0" VerticalAlignment="Center" />
-                    <CheckBox x:Name="AlsoCloseThisAppCheckbox" Content="Also close this App"
-                          IsChecked="{Binding AlsoCloseThisApp, Mode=TwoWay}"
-                          IsEnabled="{Binding CloseAllAppsOnExit}"
-                          Margin="0,0,10,0" VerticalAlignment="Center" />
-                    <CheckBox x:Name="MinimizeToTrayCheckbox" Content="Minimize to System Tray"
-                          IsChecked="{Binding MinimizeToTray, Mode=TwoWay}"
-                          Margin="0,0,0,0" VerticalAlignment="Center" />
+        <!-- Launch sequence -->
+        <DockPanel Grid.Column="1" Visibility="{Binding IsSettingsOpen, Converter={StaticResource VisibleWhen}, ConverterParameter=not}">
+            <DockPanel DockPanel.Dock="Top" Margin="28,24,24,16"
+                       Visibility="{Binding HasProfile, Converter={StaticResource VisibleWhen}}">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                    <Button Command="{Binding AddAppCommand}" Content="Add app" />
+                    <Button Style="{StaticResource IconButton}" Margin="8,0,0,0" h:MenuButton.OpensMenu="True"
+                            ContextMenu="{StaticResource ProfileMenu}" ToolTip="Profile options" AutomationProperties.Name="Profile options">
+                        <md:PackIcon Kind="DotsHorizontal" Width="22" Height="22" />
+                    </Button>
+                </StackPanel>
+                <StackPanel Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource Heading}" Text="{Binding CurrentProfile.Name}" ToolTip="{Binding CurrentProfile.Name}" />
+                    <TextBlock Style="{StaticResource Note}" FontSize="14" Text="{Binding Summary}" Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
+
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Side}" Padding="28,14,12,14"
+                    Visibility="{Binding HasProfile, Converter={StaticResource VisibleWhen}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource LaunchButton}" Command="{Binding LaunchAllCommand}"
+                            Content="{Binding LaunchLabel}" />
+                    <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,16,0"
+                               Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+            </Border>
+
+            <Border DockPanel.Dock="Top" Margin="28,0,28,12" Padding="16,10" CornerRadius="3" Background="{DynamicResource Raised}"
+                    Visibility="{Binding IsMissingElite, Converter={StaticResource VisibleWhen}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Command="{Binding AddEliteCommand}" Content="Add Elite Dangerous" />
+                    <TextBlock Text="This profile doesn't start the game yet." TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0" />
+                </DockPanel>
+            </Border>
+
+            <Grid>
+                <ListBox x:Name="AppList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource AppRow}"
+                         ItemTemplate="{StaticResource AppTemplate}" Margin="12,0,12,8"
+                         ItemsSource="{Binding CurrentProfile.Apps}" SelectedItem="{Binding SelectedApp}"
+                         AutomationProperties.Name="Apps in launch order"
+                         dd:DragDrop.IsDragSource="True" dd:DragDrop.IsDropTarget="True"
+                         dd:DragDrop.DropHandler="{Binding CurrentProfile.DropHandler}">
+                    <ListBox.InputBindings>
+                        <KeyBinding Gesture="Alt+Up" Command="{Binding MoveAppUpCommand}" CommandParameter="{Binding SelectedApp}" />
+                        <KeyBinding Gesture="Alt+Down" Command="{Binding MoveAppDownCommand}" CommandParameter="{Binding SelectedApp}" />
+                        <KeyBinding Key="Delete" Command="{Binding RemoveAppCommand}" CommandParameter="{Binding SelectedApp}" />
+                        <KeyBinding Key="Enter" Command="{Binding EditAppCommand}" CommandParameter="{Binding SelectedApp}" />
+                    </ListBox.InputBindings>
+                </ListBox>
+
+                <!-- First run -->
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380"
+                            Visibility="{Binding HasProfile, Converter={StaticResource VisibleWhen}, ConverterParameter=not}">
+                    <StackPanel Visibility="{Binding IsLoading, Converter={StaticResource VisibleWhen}, ConverterParameter=not}">
+                        <TextBlock Style="{StaticResource Heading}" Text="Create your first profile" />
+                        <TextBlock Style="{StaticResource Note}" FontSize="14" Margin="0,8,0,20"
+                                   Text="A profile is a list of apps that start together with Elite. Make one for each way you play, such as VR or mining." />
+                        <TextBlock Style="{StaticResource ErrorText}" Margin="0,0,0,16" Text="{Binding StatusMessage}"
+                                   Visibility="{Binding StatusMessage, Converter={StaticResource VisibleWhen}}" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource AccentButton}" Command="{Binding AddProfileCommand}" Content="Create profile" />
+                            <Button Style="{StaticResource QuietButton}" Command="{Binding ImportProfilesCommand}" Content="Import profiles…" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </DockPanel>
+
+        <!-- Settings -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False"
+                      Visibility="{Binding IsSettingsOpen, Converter={StaticResource VisibleWhen}}">
+            <StackPanel Margin="28,24,24,24" MaxWidth="560" HorizontalAlignment="Left">
+                <DockPanel Margin="0,0,0,24">
+                    <Button DockPanel.Dock="Right" Command="{Binding ToggleSettingsCommand}" Content="Done" />
+                    <TextBlock Style="{StaticResource Heading}" Text="Settings" />
+                </DockPanel>
+
+                <TextBlock Style="{StaticResource Subheading}" Text="When Elite closes" />
+                <CheckBox Style="{StaticResource Switch}" Margin="0,4,0,10" IsChecked="{Binding CloseAllAppsOnExit}"
+                          Content="Close the apps that were launched" />
+                <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding AlsoCloseThisApp}" IsEnabled="{Binding CloseAllAppsOnExit}"
+                          Content="Close this launcher too" />
+
+                <TextBlock Style="{StaticResource Subheading}" Text="Window" Margin="0,28,0,8" />
+                <CheckBox Style="{StaticResource Switch}" Margin="0,4,0,10" IsChecked="{Binding MinimizeToTray}"
+                          Content="Minimise to the system tray" />
+                <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding IsDarkTheme}" Content="Dark theme" />
+
+                <TextBlock Style="{StaticResource Subheading}" Text="Your profiles" Margin="0,28,0,8" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Command="{Binding ExportProfilesCommand}" Content="Export…" />
+                    <Button Command="{Binding ImportProfilesCommand}" Content="Import…" Margin="8,0,0,0" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource Note}" Margin="0,8,0,0" Text="Importing replaces all of your current profiles." />
+
+                <TextBlock Style="{StaticResource Subheading}" Text="{Binding ApplicationVersion, StringFormat='Version {0}'}" Margin="0,28,0,8" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Command="{Binding ShowWhatsNewCommand}" Content="What's new" />
+                    <Button Command="{Binding ShowLogsCommand}" Content="Open log" Margin="8,0,0,0" />
                 </StackPanel>
             </StackPanel>
-        </StackPanel>
-
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- Changes for AddonDataGrid in MainWindow.xaml -->
-            <DataGrid x:Name="AddonDataGrid"
-          Grid.Column="0"
-          AutoGenerateColumns="False"
-          SelectionUnit="FullRow"
-          CanUserAddRows="False"
-          IsReadOnly="True"
-          GridLinesVisibility="None"
-          HorizontalGridLinesBrush="Transparent"
-          ItemsSource="{Binding CurrentProfile.Apps}"
-          SelectedItem="{Binding SelectedApp}"
-          CellEditEnding="AddonDataGrid_CellEditEnding"
-          dd:DragDrop.IsDragSource="True"
-          dd:DragDrop.IsDropTarget="True"
-          dd:DragDrop.DropHandler="{Binding CurrentProfile.DropHandler}"
-          Style="{StaticResource MaterialDesignDataGrid}"
-          ContextMenuOpening="AddonDataGrid_ContextMenuOpening"
-          ScrollViewer.VerticalScrollBarVisibility="Auto"
-          ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="App Name" Binding="{Binding Name}" Width="Auto" MaxWidth="300" />
-                    <DataGridTemplateColumn Header="Status" Width="Auto">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <Ellipse Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,0">
-                                    <Ellipse.Style>
-                                        <Style TargetType="Ellipse">
-                                            <Setter Property="Fill" Value="#BDBDBD"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                                    <Setter Property="Fill" Value="#4CAF50"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Ellipse.Style>
-                                </Ellipse>
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Enabled" Width="Auto">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsEnabled, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" Margin="10,0" />
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Launch" Width="Auto">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <Button Content="Launch"
-                                        Command="{Binding DataContext.LaunchSingleCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                        CommandParameter="{Binding}"
-                                        Margin="5,2" Padding="10,5" />
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Edit" Width="Auto">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <Button Content="Edit" Click="Btn_Edit_Click" CommandParameter="{Binding}" Margin="5,2" Padding="10,5" />
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="Delete" Width="Auto">
-                        <DataGridTemplateColumn.CellTemplate>
-                            <DataTemplate>
-                                <Button Content="Delete" Click="DeleteButton_Click" CommandParameter="{Binding}" Margin="5,2" Padding="10,5" />
-                            </DataTemplate>
-                        </DataGridTemplateColumn.CellTemplate>
-                    </DataGridTemplateColumn>
-                </DataGrid.Columns>
-            </DataGrid>
-            <Image Source="/app.png"
-               Grid.Column="1"
-               Width="125"
-               Margin="10,0"
-               Height="128"
-               VerticalAlignment="Top" />
-        </Grid>
-
-        <!-- Status Bar -->
-        <StatusBar Grid.Row="2" Background="{DynamicResource MaterialDesign.Brush.Background}">
-            <StatusBarItem>
-                <TextBlock Text="{Binding StatusMessage}"
-                           FontStyle="Italic"
-                           Foreground="{DynamicResource MaterialDesign.Brush.Primary}" />
-            </StatusBarItem>
-        </StatusBar>
+        </ScrollViewer>
     </Grid>
 </Window>

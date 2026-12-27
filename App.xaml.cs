@@ -7,10 +7,6 @@ namespace Elite_Dangerous_Addon_Launcher_V2
     {
         public static string ProfileName { get; set; }
         public static bool AutoLaunch { get; set; }
-        public App()
-        {
-            this.Exit += App_Exit;
-        }
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -26,7 +22,7 @@ namespace Elite_Dangerous_Addon_Launcher_V2
                 // process arguments
                 if (arg.StartsWith("/profile="))
                 {
-                    App.ProfileName = arg.Substring("/profile=".Length);
+                    App.ProfileName = arg.Substring("/profile=".Length).Trim('"');
                     // Now App.ProfileName contains the profile name passed as argument
                 }
                 else if (arg.Equals("/autolaunch"))
@@ -37,15 +33,7 @@ namespace Elite_Dangerous_Addon_Launcher_V2
             }
 
             // Create main window and open it
-            MainWindow mainWindow = new MainWindow();
-            mainWindow.Show();
-        }
-
-
-        private void App_Exit(object sender, ExitEventArgs e)
-        {
-            // Equivalent of OnSuspending
-            //TODO: Save application state and stop any background activity
+            new MainWindow().Show();
         }
     }
 }

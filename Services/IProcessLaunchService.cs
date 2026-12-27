@@ -1,53 +1,33 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading.Tasks;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.Services
 {
     /// <summary>
-    /// Service for launching and monitoring processes
+    /// Starts apps, watches the Elite session that follows, and closes what it started.
     /// </summary>
     public interface IProcessLaunchService
     {
-        /// <summary>
-        /// Event raised when all Elite processes have exited
-        /// </summary>
-        event EventHandler AllEliteProcessesExited;
+        /// <summary>The launcher and the game have both closed. Raised on a background thread.</summary>
+        event EventHandler EliteClosed;
 
-        /// <summary>
-        /// Event raised during app launch progress with status updates
-        /// </summary>
+        /// <summary>Elite was launched but has not appeared yet. Raised on a background thread.</summary>
+        event EventHandler EliteNotStarted;
+
+        /// <summary>Describes each step while a profile launches.</summary>
         event EventHandler<string> LaunchProgress;
 
-        /// <summary>
-        /// Gets the list of launched process names
-        /// </summary>
-        List<string> LaunchedProcesses { get; }
+        /// <summary>True while Elite is running or is still expected to start.</summary>
+        bool IsEliteSessionActive { get; }
 
-        /// <summary>
-        /// Launches an application
-        /// </summary>
         Task<bool> LaunchAppAsync(MyApp app);
 
-        /// <summary>
-        /// Launches all enabled apps in a profile
-        /// </summary>
         Task LaunchAllAppsAsync(IEnumerable<MyApp> apps);
 
-        /// <summary>
-        /// Starts monitoring Elite Dangerous processes
-        /// </summary>
-        void StartMonitoringEliteProcesses();
+        void StopMonitoringElite();
 
-        /// <summary>
-        /// Stops monitoring Elite Dangerous processes
-        /// </summary>
-        void StopMonitoringEliteProcesses();
-
-        /// <summary>
-        /// Closes all launched applications
-        /// </summary>
+        /// <summary>Closes apps started by this service. Copies the user opened are left alone.</summary>
         void CloseAllLaunchedApps();
     }
 }

@@ -27,10 +27,12 @@ dotnet build "Elite Dangerous Addon Launcher V2.csproj" -c Release
 - `/profile="profilename"` - Load a specific profile
 - `/autolaunch` - Automatically launch all enabled apps in the profile
 
+**Develop without touching real profiles:** set the `EDAL_DATA_DIR` environment variable to another folder.
+
 ## Technology Stack
 
-- **Framework:** .NET 8 (net8.0-windows10.0.22621.0)
-- **UI:** WPF with Material Design Themes 5.1.0
+- **Framework:** .NET 10 (net10.0-windows10.0.22621.0)
+- **UI:** WPF. Own palette and control styles in `Themes/`; Material Design Themes 5.4 supplies icons and menus
 - **Logging:** Serilog with file and console sinks
 - **Serialization:** Newtonsoft.Json for profile persistence
 - **Drag-Drop:** GongSolutions.Wpf.DragDrop for reordering apps
@@ -41,7 +43,9 @@ This application follows the **MVVM (Model-View-ViewModel)** pattern with a clea
 
 ### Application Folders Structure
 
-- **Services/** - Business logic layer (ProfileService, SettingsService, ProcessLaunchService)
+- **Services/** - Business logic (ProfileService, SettingsService, ProcessLaunchService, EliteApps, DialogService, ThemeService)
+- **Themes/** - `Palette.Dark.xaml` / `Palette.Light.xaml` (same keys, swapped at runtime) and `Controls.xaml` (all control styles)
+- **Helpers/** - Converters, attached behaviours, title bar colouring
 - **ViewModels/** - Presentation logic with data binding and commands
 - **Commands/** - ICommand implementations (RelayCommand, AsyncRelayCommand)
 - **Views/** - XAML files and minimal code-behind
@@ -86,23 +90,20 @@ This application follows the **MVVM (Model-View-ViewModel)** pattern with a clea
 
 **IProcessLaunchService / ProcessLaunchService** - Handles app launching and process monitoring
 - Launches local executables and web URLs
-- Monitors Elite Dangerous processes (EDLaunch and EliteDangerous64)
-- Raises AllEliteProcessesExited event when all Elite processes terminate
-- Closes launched apps on Elite exit if configured
-- Methods: LaunchAppAsync(), LaunchAllAppsAsync(), StartMonitoringEliteProcesses(), CloseAllLaunchedApps()
+- Raises EliteClosed / EliteNotStarted (background thread); see EliteSessionMonitor and LaunchedApps
+- Methods: LaunchAppAsync(), LaunchAllAppsAsync(), StopMonitoringElite(), CloseAllLaunchedApps()
 
 ### ViewModels
 
-**MainWindowViewModel** - Main application logic
-- Manages profiles, apps, launching, and UI state
-- Commands: LaunchAllCommand, LaunchSingleCommand, AddAppCommand, EditAppCommand, etc.
-- Properties: CurrentProfile, Apps, SelectedApp, StatusMessage, IsLaunchButtonEnabled
-- Uses dependency injection for services
+**MainWindowViewModel** - All main window behaviour: profiles, apps, launching, settings
+- Needs a window? Go through `IDialogService`, never create one here
+- List order is launch order: `RefreshSequence()` renumbers `Order` and `LaunchNumber` after every change
+- Edits save themselves through `QueueSave()` (300 ms debounce, flushed on exit)
+- Raises `LaunchCompleted` when everything started, which minimises the window. If anything failed the window stays open
 
-**EliteLauncherDialogViewModel** - Elite Dangerous configuration
-- Handles launcher type selection (Standard, Steam, Epic, Legendary, Manual)
-- Manages Elite arguments (/autorun, /autoquit, /vr)
-- Detects current launcher configuration when editing
+**EliteLauncherDialogViewModel / AppEditorViewModel** - Edit one entry. Nothing is written to the `MyApp` until `Save()` validates
+
+**EliteApps** (Services) - The only place that recognises, locates or configures Elite Dangerous
 
 ### Data Persistence
 
@@ -137,63 +138,33 @@ When editing an existing Elite configuration, the dialog shows the current launc
 1. User clicks Launch button → `LaunchAllCommand` in MainWindowViewModel
 2. Calls `ProcessLaunchService.LaunchAllAppsAsync()`
 3. Service iterates through enabled apps and launches each
-4. For Elite apps, starts process monitoring
-5. Window minimizes after launch (handled by View)
+4. For Elite, starts a session in EliteSessionMonitor
+5. Window minimizes once everything has started
 
-**Elite Process Monitoring (ProcessLaunchService):**
-- `StartMonitoringEliteProcesses()` polls for both "EDLaunch" and "EliteDangerous64" processes
-- Maintains `_monitoredEliteProcesses` HashSet with thread-safe `_processLock`
-- Each detected process gets event handler: `EliteProcessExitHandler`
-- **Critical:** Raises AllEliteProcessesExited event only when ALL Elite processes have exited (handles Steam's multi-process launch)
+**Elite session (EliteSessionMonitor):**
+- Polls every second for "EDLaunch" and "EliteDangerous64", with no time limit on starting
+- Ends only after both have been gone for 5 s, so the launcher can close before or after the game
+- Reports `NotStarted` after 2 minutes so Launch is offered again, but keeps watching
 
-**Process Cleanup:**
-- `CloseAllLaunchedApps()` closes all launched apps if CloseAllAppsOnExit is enabled
-- Tracks launched processes in `LaunchedProcesses` list
-- Special handling for VoiceAttack (force kill) and Elite Dangerous Odyssey Materials Helper
+**Closing apps (LaunchedApps):**
+- Closes only processes this app started, never by name alone
+- If a process exited within 2 minutes of launch it handed over (Steam does this), so same-named processes started since launch count as ours. "X Launcher.exe" also covers "X.exe"
+- VoiceAttack is killed because it ignores a close request
 
 ### Elite Arguments Support
 
-For edlaunch.exe, the app provides special argument checkboxes:
-- `/autorun` - Automatically start Elite after launcher loads
-- `/autoquit` - Exit launcher when game exits
-- `/vr` - Launch in VR mode
-
-These are handled in both AddApp.xaml.cs and EliteLauncherDialog.xaml.cs.
+`/autorun`, `/autoquit` and `/vr` are offered as switches in EliteLauncherDialog, and in AddApp when the program is edlaunch.exe. Use `EliteApps.SetFlag` so other arguments the user typed are kept.
 
 ### UI Components (Views)
 
-**MainWindow.xaml/.cs** - Main application window
-- DataContext: MainWindowViewModel
-- Profile selector (Cb_Profiles ComboBox) bound to Profiles collection
-- DataGrid showing apps with drag-drop reordering
-- Launch buttons bound to LaunchAllCommand and LaunchSingleCommand
-- Minimal code-behind: only view-specific logic (dialogs, window state, theme application)
-
-**EliteLauncherDialog.xaml/.cs** - Specialized dialog for Elite Dangerous setup
-- DataContext: EliteLauncherDialogViewModel
-- Launcher type buttons with visual selection feedback
-- Checkboxes for Elite arguments (/autorun, /autoquit, /vr)
-- Displays current configuration when editing
-- Code-behind handles dialog result and returns data to caller
-
-**AddApp.xaml/.cs** - Add/Edit application dialog
-- Browse for executables or enter web URLs
-- Special handling when ExeName is "edlaunch.exe" (shows argument checkboxes)
-- Could benefit from ViewModel in future refactoring
-
-**Drag-Drop Implementation:**
-- Uses GongSolutions.Wpf.DragDrop library
-- ProfileDropHandler.cs implements IDropTarget for app reordering
-- Updates Order property on MyApp items after drag-drop
+- **MainWindow** - Profiles on the left; launch sequence or Settings on the right. Code-behind is only window placement, tray and startup. Keep it that way
+- **EliteLauncherDialog**, **AddApp**, **ProfileNameDialog**, **CustomDialog**, **WhatsNewWindow** - Opened by `DialogService`
+- Colours come from palette keys via `DynamicResource`. Orange (`Accent`) means launching, `Live` means running
+- **ProfileDropHandler** moves the item; the ViewModel renumbers and saves
 
 ### Elite Dangerous Discovery
 
-**Scan Computer Feature (MainWindow.xaml.cs:162-294):**
-- `ScanComputerForEdLaunch()` searches for edlaunch.exe
-- Checks common installation paths first (Program Files, Steam, Frontier)
-- Shows SearchProgressWindow with cancel support
-- Falls back to full drive scan if not found in common locations
-- Uses async/await with CancellationToken
+`EliteApps.FindEdLaunch()` checks the usual Frontier and Steam folders under Program Files (x86). Anything else is browsed to by the user.
 
 ### Logging
 
@@ -206,10 +177,8 @@ These are handled in both AddApp.xaml.cs and EliteLauncherDialog.xaml.cs.
 
 ### Theme Support
 
-- Material Design Themes integrated throughout
-- Dark/Light theme switching capability
-- Theme state tracked in Settings.Theme
-- Primary color brush used for selected launcher buttons
+- `ThemeService.Apply(dark)` swaps the palette, updates Material Design and recolours title bars
+- Stored in Settings.Theme. New installs start dark
 
 ## Common Development Patterns
 
@@ -246,9 +215,6 @@ await _processLaunchService.LaunchAppAsync(app);
 
 // Launch all enabled apps
 await _processLaunchService.LaunchAllAppsAsync(profile.Apps);
-
-// Monitor Elite processes
-_processLaunchService.StartMonitoringEliteProcesses();
 ```
 
 **Creating Commands in ViewModels:**
@@ -308,10 +274,10 @@ Application.Current.Dispatcher.Invoke(() => {
 
 ## Important Behaviors
 
-1. **Profile Validation:** The app will exit if a command-line profile name is invalid
+1. **Profile Validation:** An unknown `/profile` name shows a message, selects the default profile and ignores `/autolaunch`
 2. **Elite Process Monitoring:** Only closes apps when ALL Elite-related processes exit (handles Steam multi-process)
 3. **Window State:** Saves and restores size/position; validates position is on-screen before restoring
-4. **Auto-Resize:** Window adjusts to content when profile changes
+4. **Missing Elite:** A profile without Elite shows a banner offering to add it
 5. **Default Profile:** If no default is set, uses first profile in list
 6. **Version Checking:** Shows WhatsNew dialog on first run after version update (tracked in Properties.Settings.Default.LastSeenVersion)
 

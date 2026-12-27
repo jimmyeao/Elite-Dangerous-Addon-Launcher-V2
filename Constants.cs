@@ -15,8 +15,9 @@ namespace Elite_Dangerous_Addon_Launcher_V2
 
         /// <summary>
         /// Application data folder path: %LocalAppData%\Elite Dangerous Addon Launcher V2
+        /// Set EDAL_DATA_DIR to use another folder, so development never touches real profiles.
         /// </summary>
-        public static readonly string AppDataFolder = Path.Combine(
+        public static readonly string AppDataFolder = Environment.GetEnvironmentVariable("EDAL_DATA_DIR") ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             ApplicationName);
 
