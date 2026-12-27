@@ -1,0 +1,62 @@
+<Project>
+  <!-- Builds the signed ClickOnce package. Don't use Publish in Visual Studio for a release: it leaves files unsigned.
+
+       1. In an empty folder outside the source tree, or under bin, put a copy of this file and elite-dangerous-icon.ico.
+       2. From the repository root, publish the app into that folder:
+            dotnet publish "Elite Dangerous Addon Launcher V2.csproj" -c Release -p:SelfContained=false -p:DebugType=None -o FOLDER/publish
+       3. Copy elite-dangerous-icon.ico into publish as well. The manifest lists it and publish leaves it out.
+       4. In the folder, with MSBuild from Visual Studio (not dotnet msbuild):
+            MSBuild ClickOnce.proj /t:Launcher /p:ReleaseVersion=1.3.0.0
+       5. Sign and timestamp publish\Launcher.exe and the app's exe in publish. This must come before step 6,
+          because the package records a hash of every file.
+       6. MSBuild ClickOnce.proj /t:Package /p:ReleaseVersion=1.3.0.0
+       7. Sign and timestamp site\setup.exe.
+       8. Upload the contents of site to Feed: the Application Files folder first, then setup.exe,
+          and the .application file last, because that offers the update to everyone.
+
+       ReleaseVersion must be higher than the version on the feed. The names, Feed and unsigned manifests identify
+       the app to existing installs. Changing them breaks updates.
+       Launcher.exe only runs from a ClickOnce install. Started directly, it exits without a message. -->
+  <PropertyGroup>
+    <App>Elite Dangerous Addon Launcher V2</App>
+    <Feed>https://thfhaappstore.blob.core.windows.net/edlaunch/</Feed>
+    <Issues>https://github.com/jimmyeao/Elite-Dangerous-Addon-Launcher-V2/issues</Issues>
+    <Folder>Application Files\$(App)_$(ReleaseVersion.Replace('.', '_'))</Folder>
+    <Manifest>$(Folder)\$(App).dll.manifest</Manifest>
+  </PropertyGroup>
+
+  <Target Name="Launcher">
+    <ItemGroup>
+      <Main Include="publish\$(App).exe" TargetPath="$(App).exe" />
+    </ItemGroup>
+    <GenerateLauncher AssemblyName="$(App).exe" EntryPoint="@(Main)"
+                      OutputPath="publish\" VisualStudioVersion="$(VisualStudioVersion)" />
+  </Target>
+
+  <Target Name="Package">
+    <ItemGroup>
+      <Found Include="$(MSBuildProjectDirectory)\publish\**\*" Exclude="$(MSBuildProjectDirectory)\publish\Launcher.exe" />
+      <Payload Include="@(Found)" TargetPath="%(RecursiveDir)%(Filename)%(Extension)" />
+      <Entry Include="publish\Launcher.exe" TargetPath="Launcher.exe" />
+      <Application Include="site\$(Manifest)" TargetPath="$(Manifest)" />
+      <Runtime Include="Microsoft.NetCore.DesktopRuntime.10.0.x64" Install="true" />
+    </ItemGroup>
+    <MakeDir Directories="site\$(Folder)" />
+    <GenerateApplicationManifest ManifestType="ClickOnce" AssemblyName="$(App).exe"
+        AssemblyVersion="$(ReleaseVersion)" Platform="AnyCPU" TargetFrameworkVersion="v4.5"
+        LauncherBasedDeployment="true" EntryPoint="@(Entry)" Files="@(Payload)"
+        OSVersion="5.1.2600.0" IconFile="elite-dangerous-icon.ico" OutputManifest="@(Application)" />
+    <Copy SourceFiles="@(Payload);@(Entry)"
+          DestinationFiles="@(Payload->'site\$(Folder)\%(TargetPath).deploy');@(Entry->'site\$(Folder)\%(TargetPath).deploy')" />
+    <GenerateDeploymentManifest AssemblyName="$(App).application" AssemblyVersion="$(ReleaseVersion)"
+        Platform="AnyCPU" Product="Elite Dangerous Add On Launcher" Publisher="Jimmy White"
+        SupportUrl="$(Issues)" ErrorReportUrl="$(Issues)" MinimumRequiredVersion="1.0.0.4"
+        TargetFrameworkVersion="v4.5" TargetFrameworkMoniker=".NETFramework,Version=v4.5"
+        LauncherBasedDeployment="true" Install="true" MapFileExtensions="true"
+        UpdateEnabled="true" UpdateMode="Foreground" DeploymentUrl="$(Feed)$(App.Replace(' ', '%2520')).application"
+        EntryPoint="@(Application)" OutputManifest="site\$(App).application" />
+    <GenerateBootstrapper ApplicationFile="$(App).application" ApplicationName="Elite Dangerous Add On Launcher"
+        ApplicationUrl="$(Feed)" SupportUrl="$(Issues)" BootstrapperItems="@(Runtime)" ComponentsLocation="HomeSite"
+        Culture="en" FallbackCulture="en" OutputPath="site\" VisualStudioVersion="$(VisualStudioVersion)" />
+  </Target>
+</Project>
