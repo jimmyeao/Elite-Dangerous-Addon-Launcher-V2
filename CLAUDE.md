@@ -23,6 +23,8 @@ dotnet run --project "Elite Dangerous Addon Launcher V2.csproj"
 dotnet build "Elite Dangerous Addon Launcher V2.csproj" -c Release
 ```
 
+**Package a release:** follow the steps at the top of `installer/ClickOnce.proj`. Do not use Publish in Visual Studio, which leaves files unsigned.
+
 **Command-line arguments:**
 - `/profile="profilename"` - Load a specific profile
 - `/autolaunch` - Automatically launch all enabled apps in the profile
