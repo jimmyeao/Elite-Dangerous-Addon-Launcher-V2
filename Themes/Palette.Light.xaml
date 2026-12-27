@@ -1,0 +1,20 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Surfaces -->
+    <SolidColorBrush x:Key="Bg" Color="#F3F6F7" />
+    <SolidColorBrush x:Key="Side" Color="#E4EAED" />
+    <SolidColorBrush x:Key="Raised" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Hover" Color="#DCE4E8" />
+    <SolidColorBrush x:Key="Line" Color="#AFBEC6" />
+    <!-- Text -->
+    <SolidColorBrush x:Key="Text" Color="#14232D" />
+    <SolidColorBrush x:Key="Muted" Color="#506672" />
+    <!-- Orange is for launching, Live is for running. AccentText is the orange that is readable as text. -->
+    <SolidColorBrush x:Key="Accent" Color="#FF7120" />
+    <SolidColorBrush x:Key="AccentHover" Color="#FF8B47" />
+    <SolidColorBrush x:Key="AccentText" Color="#B54300" />
+    <SolidColorBrush x:Key="OnAccent" Color="#1A0D04" />
+    <SolidColorBrush x:Key="Live" Color="#00708A" />
+    <SolidColorBrush x:Key="OnLive" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Danger" Color="#B3261E" />
+</ResourceDictionary>

@@ -1,56 +1,35 @@
-using Elite_Dangerous_Addon_Launcher_V2.ViewModels;
 using System.Windows;
+using Elite_Dangerous_Addon_Launcher_V2.ViewModels;
+using Microsoft.Win32;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.Views
 {
-    /// <summary>
-    /// Refactored EliteLauncherDialog following MVVM pattern
-    /// </summary>
+    /// <summary>Adds or edits the Elite Dangerous entry in a profile.</summary>
     public partial class EliteLauncherDialog : Window
     {
         private readonly EliteLauncherDialogViewModel _viewModel;
 
-        public enum LauncherType
-        {
-            Standard,
-            Steam,
-            Epic,
-            Legendary,
-            Manual
-        }
-
-        public EliteLauncherDialog(bool isEditing = false, MyApp existingApp = null, string preferredLauncherType = "Standard")
+        public EliteLauncherDialog(EliteLauncherDialogViewModel viewModel)
         {
             InitializeComponent();
-
-            // Create ViewModel
-            _viewModel = new EliteLauncherDialogViewModel(isEditing, existingApp, preferredLauncherType);
-
-            // Set DataContext
-            this.DataContext = _viewModel;
+            DataContext = _viewModel = viewModel;
         }
 
-        // Public properties for accessing ViewModel data after dialog closes
-        public LauncherType SelectedLauncher => _viewModel.SelectedLauncher;
-        public string ManualPath => _viewModel.ManualPath;
-        public bool UseAutoRun => _viewModel.UseAutoRun;
-        public bool UseAutoQuit => _viewModel.UseAutoQuit;
-        public bool UseVrMode => _viewModel.UseVrMode;
-
-        public string GetArgumentsString()
+        private void Browse_Click(object sender, RoutedEventArgs e)
         {
-            return _viewModel.GetArgumentsString();
+            var dialog = new OpenFileDialog
+            {
+                Title = "Find Elite Dangerous",
+                Filter = "Elite Dangerous|edlaunch.exe;EliteDangerous64.exe|All programs|*.exe"
+            };
+            if (dialog.ShowDialog(this) == true)
+                _viewModel.ManualPath = dialog.FileName;
         }
 
-        private void OkButton_Click(object sender, RoutedEventArgs e)
+        private void Save_Click(object sender, RoutedEventArgs e)
         {
-            DialogResult = true;
-        }
-
-        private void CancelButton_Click(object sender, RoutedEventArgs e)
-        {
-            DialogResult = false;
+            if (_viewModel.Save())
+                DialogResult = true;
         }
     }
 }
-

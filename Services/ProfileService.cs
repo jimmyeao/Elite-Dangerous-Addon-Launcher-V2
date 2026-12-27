@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.Services
@@ -14,6 +15,9 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
     /// </summary>
     public class ProfileService : IProfileService
     {
+        // Saves can overlap; writing the same file twice at once throws.
+        private readonly SemaphoreSlim _writeLock = new(1, 1);
+
         public async Task<ObservableCollection<Profile>> LoadProfilesAsync()
         {
             Constants.EnsureAppDataFolderExists();
@@ -56,7 +60,15 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
             Log.Information("Saving {Count} profiles to: {FilePath}", profiles.Count, Constants.ProfilesPath);
 
             var json = JsonConvert.SerializeObject(profiles, Formatting.Indented);
-            await File.WriteAllTextAsync(Constants.ProfilesPath, json);
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await File.WriteAllTextAsync(Constants.ProfilesPath, json).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
 
             Log.Information("Profiles saved successfully");
         }

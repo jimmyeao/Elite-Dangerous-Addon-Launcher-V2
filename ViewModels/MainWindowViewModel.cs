@@ -1,254 +1,259 @@
-using Elite_Dangerous_Addon_Launcher_V2.Commands;
-using Elite_Dangerous_Addon_Launcher_V2.Services;
-using Serilog;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Elite_Dangerous_Addon_Launcher_V2.Commands;
+using Elite_Dangerous_Addon_Launcher_V2.Services;
+using Newtonsoft.Json;
+using Serilog;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.ViewModels
 {
+    /// <summary>
+    /// All behaviour behind the main window: profiles, their apps, launching and settings.
+    /// Anything that needs a window goes through <see cref="IDialogService"/>.
+    /// </summary>
     public class MainWindowViewModel : ViewModelBase
     {
+        private const string JsonFilter = "JSON file (*.json)|*.json";
+
         private readonly IProfileService _profileService;
         private readonly ISettingsService _settingsService;
         private readonly IProcessLaunchService _processLaunchService;
-        private readonly DispatcherTimer _statusUpdateTimer;
+        private readonly IDialogService _dialogs;
+        private readonly DispatcherTimer _statusTimer;
+        private readonly DispatcherTimer _saveTimer;
 
-        private Profile _currentProfile;
-        private MyApp _selectedApp;
-        private string _statusMessage;
-        private bool _isLaunchButtonEnabled = true;
-        private bool _closeAllAppsOnExit;
-        private bool _alsoCloseThisApp;
-        private bool _minimizeToTray;
-        private Settings _settings;
-        private bool _isLoading;
-        private string _applicationVersion;
+        private Settings _settings = new Settings();
+        private Profile? _currentProfile;
+        private MyApp? _selectedApp;
+        private string _statusMessage = "";
+        private bool _isLoading = true;
+        private bool _isLaunching;
+        private bool _isWaitingForElite;
+        private bool _isSettingsOpen;
+        private bool _eliteClosedDuringLaunch;
 
         public MainWindowViewModel(
             IProfileService profileService,
             ISettingsService settingsService,
-            IProcessLaunchService processLaunchService)
+            IProcessLaunchService processLaunchService,
+            IDialogService dialogs)
         {
-            _profileService = profileService ?? throw new ArgumentNullException(nameof(profileService));
-            _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
-            _processLaunchService = processLaunchService ?? throw new ArgumentNullException(nameof(processLaunchService));
+            _profileService = profileService;
+            _settingsService = settingsService;
+            _processLaunchService = processLaunchService;
+            _dialogs = dialogs;
 
-            // Initialize commands
-            LaunchAllCommand = new AsyncRelayCommand(LaunchAllAppsAsync, () => !IsLoading && CurrentProfile != null);
-            LaunchSingleCommand = new AsyncRelayCommand(async (param) => await LaunchSingleAppAsync(param as MyApp), (param) => param is MyApp);
-            AddAppCommand = new RelayCommand(AddApp);
-            EditAppCommand = new RelayCommand(EditApp, (param) => SelectedApp != null);
-            RemoveAppCommand = new AsyncRelayCommand(async (param) => await RemoveAppAsync(param as MyApp), (param) => param is MyApp);
-            AddProfileCommand = new AsyncRelayCommand(AddProfileAsync);
-            DeleteProfileCommand = new AsyncRelayCommand(DeleteProfileAsync, () => CurrentProfile != null);
-            RenameProfileCommand = new AsyncRelayCommand(RenameProfileAsync, () => CurrentProfile != null);
-            ExportProfilesCommand = new RelayCommand(ExportProfiles);
-            ImportProfilesCommand = new AsyncRelayCommand(ImportProfilesAsync);
+            LaunchAllCommand = new AsyncRelayCommand(LaunchAllAppsAsync, () => CanLaunch);
+            LaunchSingleCommand = new AsyncRelayCommand(p => LaunchSingleAppAsync((MyApp)p), p => p is MyApp);
+
+            AddAppCommand = new RelayCommand(AddApp, () => CurrentProfile != null);
+            AddEliteCommand = new RelayCommand(AddElite, () => CurrentProfile != null);
+            EditAppCommand = new RelayCommand(p => EditApp((MyApp)p), p => p is MyApp);
+            RemoveAppCommand = new RelayCommand(p => RemoveApp((MyApp)p), p => p is MyApp);
+            MoveAppUpCommand = new RelayCommand(p => MoveApp((MyApp)p, -1), p => CanMove(p, -1));
+            MoveAppDownCommand = new RelayCommand(p => MoveApp((MyApp)p, 1), p => CanMove(p, 1));
+            CopyAppToProfileCommand = new RelayCommand(p => CopyAppToProfile((Profile)p), p => p is Profile && SelectedApp != null);
+
+            AddProfileCommand = new RelayCommand(AddProfile);
+            DuplicateProfileCommand = new RelayCommand(DuplicateProfile, () => CurrentProfile != null);
+            RenameProfileCommand = new RelayCommand(RenameProfile, () => CurrentProfile != null);
+            DeleteProfileCommand = new RelayCommand(DeleteProfile, () => CurrentProfile != null);
+            ToggleDefaultProfileCommand = new RelayCommand(ToggleDefaultProfile, () => CurrentProfile != null);
+
+            ExportProfilesCommand = new RelayCommand(ExportProfiles, () => Profiles.Count > 0);
+            ImportProfilesCommand = new RelayCommand(ImportProfiles);
             ShowLogsCommand = new RelayCommand(ShowLogs);
-            ToggleThemeCommand = new AsyncRelayCommand(ToggleThemeAsync);
+            ShowWhatsNewCommand = new RelayCommand(_dialogs.ShowWhatsNew);
+            ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
 
-            // Subscribe to Elite process exit event
-            _processLaunchService.AllEliteProcessesExited += OnAllEliteProcessesExited;
-
-            // Subscribe to launch progress updates
+            _processLaunchService.EliteClosed += OnEliteClosed;
+            _processLaunchService.EliteNotStarted += OnEliteNotStarted;
             _processLaunchService.LaunchProgress += OnLaunchProgress;
 
-            // Set application version
-            var version = Assembly.GetExecutingAssembly().GetName().Version;
-            ApplicationVersion = $"{version.Major}.{version.Minor}.{version.Build}";
+            _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _statusTimer.Tick += (_, _) => UpdateRunningStatus();
 
-            // Set up timer to periodically update running status (every 3 seconds)
-            _statusUpdateTimer = new DispatcherTimer
+            // One drag changes several apps, so group the resulting saves into one.
+            _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _saveTimer.Tick += async (_, _) =>
             {
-                Interval = TimeSpan.FromSeconds(3)
+                _saveTimer.Stop();
+                await SaveProfilesAsync();
             };
-            _statusUpdateTimer.Tick += (s, e) => UpdateRunningStatus();
-            _statusUpdateTimer.Start();
-
-            // Initialize
-            _ = InitializeAsync();
         }
 
-        #region Properties
+        /// <summary>Raised once every app has started, when the window should get out of the way.</summary>
+        public event EventHandler? LaunchCompleted;
+
+        #region Profiles and apps
 
         public ObservableCollection<Profile> Profiles => AppState.Instance.Profiles;
 
-        public Profile CurrentProfile
+        public IEnumerable<Profile> OtherProfiles => Profiles.Where(p => p != CurrentProfile).ToList();
+
+        public Profile? CurrentProfile
         {
             get => _currentProfile;
             set
             {
                 var previous = _currentProfile;
-                if (SetProperty(ref _currentProfile, value))
+                if (!SetProperty(ref _currentProfile, value))
+                    return;
+
+                if (previous != null)
                 {
-                    // Unsubscribe from previous profile's app events
-                    if (previous?.Apps != null)
-                    {
-                        previous.Apps.CollectionChanged -= OnAppsCollectionChanged;
-                        foreach (var app in previous.Apps)
-                            app.PropertyChanged -= OnAppPropertyChanged;
-                    }
-
-                    AppState.Instance.CurrentProfile = value;
-                    OnPropertyChanged(nameof(Apps));
-                    OnPropertyChanged(nameof(OtherProfiles));
-                    ((IRelayCommand)LaunchAllCommand).RaiseCanExecuteChanged();
-                    ((IRelayCommand)DeleteProfileCommand).RaiseCanExecuteChanged();
-                    ((IRelayCommand)RenameProfileCommand).RaiseCanExecuteChanged();
-
-                    // Subscribe to new profile's app events so any property change triggers a save
-                    if (value?.Apps != null)
-                    {
-                        value.Apps.CollectionChanged += OnAppsCollectionChanged;
-                        foreach (var app in value.Apps)
-                            app.PropertyChanged += OnAppPropertyChanged;
-                    }
-
-                    // Update running status for apps in the new profile
-                    UpdateRunningStatus();
+                    previous.Apps.CollectionChanged -= OnAppsCollectionChanged;
+                    foreach (var app in previous.Apps)
+                        app.PropertyChanged -= OnAppPropertyChanged;
                 }
+
+                if (value != null)
+                {
+                    value.Apps.CollectionChanged += OnAppsCollectionChanged;
+                    foreach (var app in value.Apps)
+                        app.PropertyChanged += OnAppPropertyChanged;
+                }
+
+                AppState.Instance.CurrentProfile = value;
+                SelectedApp = null;
+                if (value != null)
+                    IsSettingsOpen = false;
+
+                OnPropertyChanged(nameof(HasProfile));
+                OnPropertyChanged(nameof(OtherProfiles));
+                RefreshSequence();
+                UpdateRunningStatus();
             }
         }
 
-        private void OnAppsCollectionChanged(object sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
-        {
-            if (e.NewItems != null)
-                foreach (MyApp app in e.NewItems)
-                    app.PropertyChanged += OnAppPropertyChanged;
+        public bool HasProfile => CurrentProfile != null;
 
-            if (e.OldItems != null)
-                foreach (MyApp app in e.OldItems)
-                    app.PropertyChanged -= OnAppPropertyChanged;
-        }
-
-        private void OnAppPropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
-        {
-            // IsRunning is a UI-only runtime property and should not trigger a save
-            if (e.PropertyName == nameof(MyApp.IsRunning))
-                return;
-
-            _ = SaveProfilesAsync().ContinueWith(t =>
-            {
-                if (t.IsFaulted)
-                    Log.Error(t.Exception, "Error auto-saving profiles after app property change");
-            }, System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
-        }
-
-        public ObservableCollection<MyApp> Apps => CurrentProfile?.Apps;
-
-        public IEnumerable<Profile> OtherProfiles
-        {
-            get
-            {
-                if (Profiles == null || CurrentProfile == null)
-                    return Enumerable.Empty<Profile>();
-
-                return Profiles.Except(new[] { CurrentProfile });
-            }
-        }
-
-        public MyApp SelectedApp
+        public MyApp? SelectedApp
         {
             get => _selectedApp;
             set
             {
                 if (SetProperty(ref _selectedApp, value))
-                {
                     AppState.Instance.SelectedApp = value;
-                    ((IRelayCommand)EditAppCommand).RaiseCanExecuteChanged();
+            }
+        }
+
+        public bool IsMissingElite => CurrentProfile != null && !CurrentProfile.Apps.Any(EliteApps.IsElite);
+
+        /// <summary>What Launch will do, in a sentence.</summary>
+        public string Summary
+        {
+            get
+            {
+                int total = CurrentProfile?.Apps.Count ?? 0;
+                int enabled = CurrentProfile?.Apps.Count(a => a.IsEnabled) ?? 0;
+
+                if (total == 0) return "Nothing to launch yet";
+                if (enabled == 0) return "Every app is switched off";
+                if (enabled == total) return total == 1 ? "1 app will launch" : $"{total} apps will launch in this order";
+                return $"{enabled} of {total} apps will launch in this order";
+            }
+        }
+
+        #endregion
+
+        #region Launch state
+
+        public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
+
+        public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
+
+        public bool IsLaunching
+        {
+            get => _isLaunching;
+            private set
+            {
+                if (SetProperty(ref _isLaunching, value))
+                    OnPropertyChanged(nameof(LaunchLabel));
+            }
+        }
+
+        public bool IsWaitingForElite
+        {
+            get => _isWaitingForElite;
+            private set
+            {
+                if (SetProperty(ref _isWaitingForElite, value))
+                {
+                    OnPropertyChanged(nameof(LaunchLabel));
+                    CommandManager.InvalidateRequerySuggested();
                 }
             }
         }
 
-        public string StatusMessage
-        {
-            get => _statusMessage;
-            set => SetProperty(ref _statusMessage, value);
-        }
+        public string LaunchLabel => IsLaunching ? "Launching…" : IsWaitingForElite ? "Launched" : "Launch";
 
-        public bool IsLaunchButtonEnabled
-        {
-            get => _isLaunchButtonEnabled;
-            set => SetProperty(ref _isLaunchButtonEnabled, value);
-        }
+        private bool CanLaunch => !IsLoading && !IsLaunching && !IsWaitingForElite &&
+                                  CurrentProfile?.Apps.Any(a => a.IsEnabled) == true;
+
+        #endregion
+
+        #region Settings
+
+        public bool IsSettingsOpen { get => _isSettingsOpen; set => SetProperty(ref _isSettingsOpen, value); }
 
         public bool CloseAllAppsOnExit
         {
-            get => _closeAllAppsOnExit;
-            set
-            {
-                if (SetProperty(ref _closeAllAppsOnExit, value))
-                {
-                    AppState.Instance.CloseAllAppsOnExit = value;
-                    if (_settings != null)
-                    {
-                        _settings.CloseAllAppsOnExit = value;
-                        _ = _settingsService.SaveSettingsAsync(_settings);
-                    }
-                }
-            }
+            get => _settings.CloseAllAppsOnExit;
+            set => ChangeSetting(() => _settings.CloseAllAppsOnExit = value);
         }
 
         public bool AlsoCloseThisApp
         {
-            get => _alsoCloseThisApp;
-            set
-            {
-                if (SetProperty(ref _alsoCloseThisApp, value))
-                {
-                    if (_settings != null)
-                    {
-                        _settings.AlsoCloseThisApp = value;
-                        _ = _settingsService.SaveSettingsAsync(_settings);
-                    }
-                }
-            }
+            get => _settings.AlsoCloseThisApp;
+            set => ChangeSetting(() => _settings.AlsoCloseThisApp = value);
         }
 
         public bool MinimizeToTray
         {
-            get => _minimizeToTray;
+            get => _settings.MinimizeToTray;
+            set => ChangeSetting(() => _settings.MinimizeToTray = value);
+        }
+
+        public bool IsDarkTheme
+        {
+            get => _settings.Theme != "Light";
             set
             {
-                if (SetProperty(ref _minimizeToTray, value))
-                {
-                    if (_settings != null)
-                    {
-                        _settings.MinimizeToTray = value;
-                        _ = _settingsService.SaveSettingsAsync(_settings);
-                    }
-                }
+                if (value == IsDarkTheme)
+                    return;
+                ChangeSetting(() => _settings.Theme = value ? "Dark" : "Light");
+                ThemeService.Apply(value);
             }
         }
 
-        public bool IsLoading
+        public string ApplicationVersion { get; } =
+            Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "";
+
+        private async void ChangeSetting(Action change)
         {
-            get => _isLoading;
-            set
+            change();
+            OnPropertyChanged("");
+            try
             {
-                if (SetProperty(ref _isLoading, value))
-                {
-                    ((IRelayCommand)LaunchAllCommand).RaiseCanExecuteChanged();
-                }
+                await _settingsService.SaveSettingsAsync(_settings);
             }
-        }
-
-        public string ApplicationVersion
-        {
-            get => _applicationVersion;
-            set => SetProperty(ref _applicationVersion, value);
-        }
-
-        public string CurrentTheme
-        {
-            get => _settings?.Theme ?? "Light";
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not save settings");
+                StatusMessage = $"Settings not saved: {ex.Message}";
+            }
         }
 
         #endregion
@@ -258,320 +263,466 @@ namespace Elite_Dangerous_Addon_Launcher_V2.ViewModels
         public ICommand LaunchAllCommand { get; }
         public ICommand LaunchSingleCommand { get; }
         public ICommand AddAppCommand { get; }
+        public ICommand AddEliteCommand { get; }
         public ICommand EditAppCommand { get; }
         public ICommand RemoveAppCommand { get; }
+        public ICommand MoveAppUpCommand { get; }
+        public ICommand MoveAppDownCommand { get; }
+        public ICommand CopyAppToProfileCommand { get; }
         public ICommand AddProfileCommand { get; }
-        public ICommand DeleteProfileCommand { get; }
+        public ICommand DuplicateProfileCommand { get; }
         public ICommand RenameProfileCommand { get; }
+        public ICommand DeleteProfileCommand { get; }
+        public ICommand ToggleDefaultProfileCommand { get; }
         public ICommand ExportProfilesCommand { get; }
         public ICommand ImportProfilesCommand { get; }
         public ICommand ShowLogsCommand { get; }
-        public ICommand ToggleThemeCommand { get; }
+        public ICommand ShowWhatsNewCommand { get; }
+        public ICommand ToggleSettingsCommand { get; }
 
         #endregion
 
-        #region Methods
+        #region Startup and shutdown
 
-        private async Task InitializeAsync()
+        public async Task InitializeAsync(string? profileName, bool autoLaunch)
         {
-            IsLoading = true;
-
+            bool profileFound = true;
             try
             {
-                Log.Information("Initializing MainWindowViewModel");
-
-                // Load settings
                 _settings = await _settingsService.LoadSettingsAsync();
-                CloseAllAppsOnExit = _settings.CloseAllAppsOnExit;
-                AlsoCloseThisApp = _settings.AlsoCloseThisApp;
-                MinimizeToTray = _settings.MinimizeToTray;
+                ThemeService.Apply(IsDarkTheme);
 
-                // Load profiles
-                var profiles = await _profileService.LoadProfilesAsync();
-                AppState.Instance.Profiles = profiles;
-                OnPropertyChanged(nameof(Profiles)); // Notify UI that Profiles property has changed
+                AppState.Instance.Profiles = await _profileService.LoadProfilesAsync();
+                OnPropertyChanged(""); // Settings and profiles were both replaced
 
-                // Set current profile
-                var profileName = App.ProfileName; // Get from command line args
-                if (!string.IsNullOrWhiteSpace(profileName))
-                {
-                    CurrentProfile = _profileService.GetProfileByName(profiles, profileName);
-                }
-                else
-                {
-                    CurrentProfile = _profileService.GetDefaultProfile(profiles);
-                }
+                var requested = string.IsNullOrWhiteSpace(profileName)
+                    ? null
+                    : _profileService.GetProfileByName(Profiles, profileName);
+                profileFound = requested != null || string.IsNullOrWhiteSpace(profileName);
 
-                Log.Information("Initialization complete. Current profile: {ProfileName}", CurrentProfile?.Name ?? "None");
+                CurrentProfile = requested ?? _profileService.GetDefaultProfile(Profiles);
+                Log.Information("Started with profile {ProfileName}", CurrentProfile?.Name ?? "(none)");
 
-                // Check if there are no profiles
-                if (Profiles == null || Profiles.Count == 0)
-                {
-                    Log.Information("No profiles found, prompting user to create one");
-                    await AddProfileAsync();
-                }
+                if (!profileFound)
+                    StatusMessage = $"There is no profile called \"{profileName}\".";
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Error during initialization");
-                StatusMessage = "Error loading application data";
+                StatusMessage = $"Could not load your profiles: {ex.Message}";
             }
             finally
             {
                 IsLoading = false;
-            }
-        }
-
-        public async Task LaunchAllAppsAsync()
-        {
-            if (CurrentProfile == null || !CurrentProfile.Apps.Any(a => a.IsEnabled))
-                return;
-
-            Log.Information("Launching all enabled apps");
-            IsLaunchButtonEnabled = false;
-            StatusMessage = "Launching apps...";
-
-            await _processLaunchService.LaunchAllAppsAsync(CurrentProfile.Apps);
-
-            StatusMessage = "All apps launched, waiting for Elite to exit...";
-        }
-
-        private async Task LaunchSingleAppAsync(MyApp app)
-        {
-            if (app == null)
-                return;
-
-            Log.Information("Launching single app: {AppName}", app.Name);
-            StatusMessage = $"Launching {app.Name}...";
-
-            await _processLaunchService.LaunchAppAsync(app);
-
-            StatusMessage = $"Launched {app.Name}";
-        }
-
-        private void AddApp(object parameter)
-        {
-            Log.Information("AddApp command executed");
-            // This will be handled by the View (opening dialog)
-            // We'll use a messenger pattern or event aggregator in a more advanced implementation
-        }
-
-        private void EditApp(object parameter)
-        {
-            if (SelectedApp == null)
-                return;
-
-            Log.Information("EditApp command executed for: {AppName}", SelectedApp.Name);
-            // This will be handled by the View
-        }
-
-        private async Task RemoveAppAsync(MyApp app)
-        {
-            if (app == null || CurrentProfile == null)
-                return;
-
-            Log.Information("RemoveApp command executed for: {AppName}", app.Name);
-
-            CurrentProfile.Apps.Remove(app);
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private async Task AddProfileAsync()
-        {
-            Log.Information("AddProfile command executed");
-            // This will be handled by the View to show dialog
-            // After profile is added, save
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private async Task DeleteProfileAsync()
-        {
-            if (CurrentProfile == null)
-                return;
-
-            Log.Information("DeleteProfile command executed for: {ProfileName}", CurrentProfile.Name);
-
-            Profiles.Remove(CurrentProfile);
-            CurrentProfile = _profileService.GetDefaultProfile(Profiles);
-
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private async Task RenameProfileAsync()
-        {
-            if (CurrentProfile == null)
-                return;
-
-            Log.Information("RenameProfile command executed for: {ProfileName}", CurrentProfile.Name);
-            // This will be handled by the View to show dialog
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private void ExportProfiles(object parameter)
-        {
-            Log.Information("ExportProfiles command executed");
-            // This will be handled by the View
-        }
-
-        private async Task ImportProfilesAsync()
-        {
-            Log.Information("ImportProfiles command executed");
-            // This will be handled by the View
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private void ShowLogs(object parameter)
-        {
-            Log.Information("ShowLogs command executed");
-            // This will be handled by the View
-        }
-
-        public async Task ToggleThemeAsync()
-        {
-            if (_settings == null)
-                return;
-
-            _settings.Theme = _settings.Theme == "Dark" ? "Light" : "Dark";
-            await _settingsService.SaveSettingsAsync(_settings);
-
-            OnPropertyChanged(nameof(CurrentTheme));
-            Log.Information("Theme toggled to: {Theme}", _settings.Theme);
-            // Theme application will be handled by the View
-        }
-
-        private void OnLaunchProgress(object sender, string message)
-        {
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                StatusMessage = message;
-            });
-        }
-
-        private void OnAllEliteProcessesExited(object sender, EventArgs e)
-        {
-            Log.Information("All Elite processes have exited");
-
-            Application.Current.Dispatcher.Invoke(() =>
-            {
-                IsLaunchButtonEnabled = true;
-
-                if (CloseAllAppsOnExit)
-                {
-                    _processLaunchService.CloseAllLaunchedApps();
-                    StatusMessage = "Elite closed. All companion apps closed.";
-
-                    if (AlsoCloseThisApp)
-                    {
-                        Log.Information("AlsoCloseThisApp is enabled, closing application...");
-                        StatusMessage = "Elite closed. All companion apps closed. Closing launcher...";
-
-                        // Give a brief moment for the status message to display
-                        Task.Delay(1000).ContinueWith(_ =>
-                        {
-                            Application.Current.Dispatcher.Invoke(() =>
-                            {
-                                Application.Current.Shutdown();
-                            });
-                        });
-                    }
-                }
-                else
-                {
-                    StatusMessage = "Elite closed.";
-                }
-            });
-        }
-
-        public async Task SaveProfilesAsync()
-        {
-            await _profileService.SaveProfilesAsync(Profiles);
-        }
-
-        private void UpdateRunningStatus()
-        {
-            if (CurrentProfile == null || CurrentProfile.Apps == null)
-                return;
-
-            // Get list of currently running process names
-            var runningProcesses = System.Diagnostics.Process.GetProcesses()
-                .Select(p =>
-                {
-                    try { return p.ProcessName; }
-                    catch { return null; }
-                })
-                .Where(n => n != null)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            // Check if Elite Dangerous is running
-            bool eliteIsRunning = runningProcesses.Contains("EDLaunch") ||
-                                  runningProcesses.Contains("EliteDangerous64");
-
-            // Update IsRunning for each app based on whether its process is running
-            foreach (var app in CurrentProfile.Apps)
-            {
-                // Special handling for Elite Dangerous apps
-                if (IsEliteApp(app))
-                {
-                    app.IsRunning = eliteIsRunning;
-                }
-                else if (!string.IsNullOrEmpty(app.ExeName))
-                {
-                    // Remove .exe extension if present for comparison
-                    var processName = app.ExeName.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
-                    app.IsRunning = runningProcesses.Contains(processName);
-                }
-                // Don't change IsRunning if ExeName is empty - leave it as is
-            }
-        }
-
-        private bool IsEliteApp(MyApp app)
-        {
-            if (app == null)
-                return false;
-
-            // Check if it's a local Elite exe
-            if (!string.IsNullOrEmpty(app.ExeName) &&
-                (app.ExeName.Equals("edlaunch.exe", StringComparison.OrdinalIgnoreCase) ||
-                 app.ExeName.Equals("EliteDangerous64.exe", StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
+                _statusTimer.Start();
+                CommandManager.InvalidateRequerySuggested();
             }
 
-            // Check if it's a web launcher for Elite
-            if (!string.IsNullOrEmpty(app.WebAppURL) &&
-                (app.WebAppURL.Contains("rungameid/359320") ||
-                 app.WebAppURL.Contains("com.epicgames.launcher://apps") ||
-                 app.WebAppURL.Contains("legendary://launch")))
-            {
-                return true;
-            }
-
-            // Check if the name is exactly "Elite Dangerous" or a launcher variant
-            if (!string.IsNullOrEmpty(app.Name))
-            {
-                string name = app.Name.Trim();
-
-                if (name.Equals("Elite Dangerous", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                if (name.StartsWith("Elite Dangerous (", StringComparison.OrdinalIgnoreCase) &&
-                    name.EndsWith(")", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            // Never launch a different profile from the one a shortcut asked for.
+            if (autoLaunch && profileFound)
+                await LaunchAllAppsAsync();
         }
 
         public void Cleanup()
         {
-            _statusUpdateTimer?.Stop();
-            _processLaunchService.StopMonitoringEliteProcesses();
-            _processLaunchService.AllEliteProcessesExited -= OnAllEliteProcessesExited;
+            _statusTimer.Stop();
+            _processLaunchService.StopMonitoringElite();
+            _processLaunchService.EliteClosed -= OnEliteClosed;
+            _processLaunchService.EliteNotStarted -= OnEliteNotStarted;
             _processLaunchService.LaunchProgress -= OnLaunchProgress;
+
+            if (_saveTimer.IsEnabled)
+            {
+                _saveTimer.Stop();
+                // Off the UI thread, which is blocked here until the file is written.
+                Task.Run(SaveProfilesAsync).Wait(TimeSpan.FromSeconds(5));
+            }
+        }
+
+        #endregion
+
+        #region Launching
+
+        public async Task LaunchAllAppsAsync()
+        {
+            if (!CanLaunch)
+                return;
+
+            var profile = CurrentProfile!;
+            var apps = profile.Apps.Where(a => a.IsEnabled).ToList();
+            foreach (var app in profile.Apps)
+                app.LaunchState = LaunchState.None;
+
+            Log.Information("Launching profile {ProfileName}", profile.Name);
+            _eliteClosedDuringLaunch = false;
+            IsLaunching = true;
+            try
+            {
+                await _processLaunchService.LaunchAllAppsAsync(apps);
+            }
+            finally
+            {
+                IsLaunching = false;
+            }
+
+            if (_eliteClosedDuringLaunch)
+            {
+                EndSession();
+                return;
+            }
+
+            bool eliteStarted = _processLaunchService.IsEliteSessionActive;
+            IsWaitingForElite = eliteStarted;
+
+            var failed = apps.Where(a => a.LaunchState == LaunchState.Failed).ToList();
+            if (failed.Count > 0)
+            {
+                // Stay on screen so the problem is seen.
+                StatusMessage = failed.Count == 1
+                    ? $"{failed[0].Name} didn't start."
+                    : $"{failed.Count} of {apps.Count} apps didn't start.";
+                return;
+            }
+
+            StatusMessage = eliteStarted
+                ? CloseAllAppsOnExit ? "All apps started. They will close when Elite does." : "All apps started."
+                : "All apps started.";
+            LaunchCompleted?.Invoke(this, EventArgs.Empty);
+        }
+
+        private async Task LaunchSingleAppAsync(MyApp app)
+        {
+            StatusMessage = $"Starting {app.Name}…";
+            bool started = await _processLaunchService.LaunchAppAsync(app);
+            StatusMessage = started ? $"{app.Name} started." : $"{app.Name} didn't start.";
+        }
+
+        private void OnLaunchProgress(object? sender, string message) =>
+            Application.Current.Dispatcher.Invoke(() => StatusMessage = message);
+
+        // BeginInvoke, so that closing the app cannot leave the monitor waiting for the UI.
+        private void OnEliteClosed(object? sender, EventArgs e) =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                // Let the remaining apps start first, or they would be missed when closing.
+                if (IsLaunching)
+                    _eliteClosedDuringLaunch = true;
+                else
+                    EndSession();
+            });
+
+        private void OnEliteNotStarted(object? sender, EventArgs e) =>
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                IsWaitingForElite = false;
+                StatusMessage = "Elite hasn't started yet. You can launch again, or keep waiting.";
+            });
+
+        private async void EndSession()
+        {
+            IsWaitingForElite = false;
+            foreach (var app in Profiles.SelectMany(p => p.Apps))
+            {
+                if (app.LaunchState == LaunchState.Started)
+                    app.LaunchState = LaunchState.None;
+            }
+
+            if (!CloseAllAppsOnExit)
+            {
+                StatusMessage = "Elite closed.";
+                return;
+            }
+
+            _processLaunchService.CloseAllLaunchedApps();
+            StatusMessage = "Elite closed, and the apps started with it.";
+
+            if (AlsoCloseThisApp)
+            {
+                await Task.Delay(1000); // Long enough to read the message
+                Application.Current.Shutdown();
+            }
+        }
+
+        private void UpdateRunningStatus()
+        {
+            if (CurrentProfile == null)
+                return;
+
+            var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var process in Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try { running.Add(process.ProcessName); }
+                    catch (InvalidOperationException) { } // Exited while we were looking
+                }
+            }
+
+            bool eliteRunning = running.Contains("EDLaunch") || running.Contains("EliteDangerous64");
+
+            foreach (var app in CurrentProfile.Apps)
+            {
+                if (app.LaunchState == LaunchState.Starting)
+                    continue;
+                if (EliteApps.IsElite(app))
+                    app.IsRunning = eliteRunning;
+                else if (string.IsNullOrEmpty(app.WebAppURL) && !string.IsNullOrEmpty(app.ExeName))
+                    app.IsRunning = running.Contains(Path.GetFileNameWithoutExtension(app.ExeName));
+            }
+        }
+
+        #endregion
+
+        #region App commands
+
+        private void AddApp()
+        {
+            var app = new MyApp { IsEnabled = true };
+            if (_dialogs.EditApp(app, isNew: true))
+                CurrentProfile!.Apps.Add(app);
+        }
+
+        private void AddElite()
+        {
+            var app = new MyApp { IsEnabled = true };
+            if (_dialogs.ConfigureElite(app, isNew: true))
+                CurrentProfile!.Apps.Insert(0, app);
+        }
+
+        private void EditApp(MyApp app)
+        {
+            bool changed = EliteApps.IsElite(app)
+                ? _dialogs.ConfigureElite(app, isNew: false)
+                : _dialogs.EditApp(app, isNew: false);
+
+            if (changed)
+            {
+                app.LaunchState = LaunchState.None; // An earlier failure may now be fixed
+                RefreshSequence();
+            }
+        }
+
+        private void RemoveApp(MyApp app)
+        {
+            if (_dialogs.Confirm("Remove app", $"Remove {app.Name} from {CurrentProfile!.Name}? The program itself stays installed.", "Remove"))
+                CurrentProfile.Apps.Remove(app);
+        }
+
+        private bool CanMove(object parameter, int offset)
+        {
+            if (parameter is not MyApp app || CurrentProfile == null)
+                return false;
+            int index = CurrentProfile.Apps.IndexOf(app);
+            return index >= 0 && index + offset >= 0 && index + offset < CurrentProfile.Apps.Count;
+        }
+
+        private void MoveApp(MyApp app, int offset)
+        {
+            int index = CurrentProfile!.Apps.IndexOf(app);
+            CurrentProfile.Apps.Move(index, index + offset);
+            SelectedApp = app;
+        }
+
+        private void CopyAppToProfile(Profile target)
+        {
+            var copy = SelectedApp!.DeepCopy();
+            copy.Order = target.Apps.Count;
+            target.Apps.Add(copy);
+            QueueSave();
+            StatusMessage = $"{copy.Name} copied to {target.Name}.";
+        }
+
+        #endregion
+
+        #region Profile commands
+
+        private void AddProfile()
+        {
+            var name = _dialogs.PromptProfileName("New profile", "Create profile", "", ProfileNames());
+            if (name != null)
+                AddAndSelect(new Profile { Name = name, IsDefault = Profiles.Count == 0 });
+        }
+
+        private void DuplicateProfile()
+        {
+            var source = CurrentProfile!;
+            var name = _dialogs.PromptProfileName("Duplicate profile", "Duplicate", $"{source.Name} copy", ProfileNames());
+            if (name == null)
+                return;
+
+            var copy = new Profile { Name = name };
+            foreach (var app in source.Apps)
+                copy.Apps.Add(app.DeepCopy());
+            AddAndSelect(copy);
+        }
+
+        private void RenameProfile()
+        {
+            var profile = CurrentProfile!;
+            var others = ProfileNames().Where(n => n != profile.Name).ToArray();
+            var name = _dialogs.PromptProfileName("Rename profile", "Rename", profile.Name, others);
+            if (name == null)
+                return;
+
+            profile.Name = name;
+            QueueSave();
+        }
+
+        private void DeleteProfile()
+        {
+            var profile = CurrentProfile!;
+            if (!_dialogs.Confirm("Delete profile", $"Delete {profile.Name} and its list of apps? The programs themselves stay installed.", "Delete"))
+                return;
+
+            CurrentProfile = null;
+            Profiles.Remove(profile);
+            CurrentProfile = _profileService.GetDefaultProfile(Profiles);
+            QueueSave();
+        }
+
+        private void ToggleDefaultProfile()
+        {
+            bool makeDefault = !CurrentProfile!.IsDefault;
+            foreach (var profile in Profiles)
+                profile.IsDefault = makeDefault && profile == CurrentProfile;
+            QueueSave();
+        }
+
+        private void AddAndSelect(Profile profile)
+        {
+            Profiles.Add(profile);
+            CurrentProfile = profile;
+            QueueSave();
+        }
+
+        private string[] ProfileNames() => Profiles.Select(p => p.Name).ToArray();
+
+        private void ExportProfiles()
+        {
+            var path = _dialogs.PickFileToSave(JsonFilter, "Elite launcher profiles.json");
+            if (path == null)
+                return;
+
+            try
+            {
+                File.WriteAllText(path, JsonConvert.SerializeObject(Profiles, Formatting.Indented));
+                _dialogs.ShowMessage("Profiles exported", $"Saved to {path}");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Export failed");
+                _dialogs.ShowMessage("Profiles not exported", ex.Message);
+            }
+        }
+
+        private void ImportProfiles()
+        {
+            var path = _dialogs.PickFileToOpen(JsonFilter);
+            if (path == null)
+                return;
+
+            List<Profile>? imported;
+            try
+            {
+                imported = JsonConvert.DeserializeObject<List<Profile>>(File.ReadAllText(path));
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Import failed");
+                imported = null;
+            }
+
+            if (imported == null || imported.Count == 0 || imported.Any(p => p?.Apps == null || string.IsNullOrEmpty(p.Name)))
+            {
+                _dialogs.ShowMessage("Nothing imported", "That file doesn't contain any launcher profiles. Your current profiles are unchanged.");
+                return;
+            }
+
+            if (Profiles.Count > 0 && !_dialogs.Confirm("Import profiles",
+                    $"Replace your {Profiles.Count} current profile(s) with {imported.Count} from this file?", "Replace profiles"))
+                return;
+
+            CurrentProfile = null;
+            Profiles.Clear();
+            foreach (var profile in imported)
+                Profiles.Add(profile);
+            CurrentProfile = _profileService.GetDefaultProfile(Profiles);
+            QueueSave();
+        }
+
+        private void ShowLogs()
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(LoggingConfig.logFileFullPath!) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Failed to open log file");
+                _dialogs.ShowMessage("Could not open the log", ex.Message);
+            }
+        }
+
+        #endregion
+
+        #region Saving
+
+        private void OnAppsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            if (e.Action != NotifyCollectionChangedAction.Move)
+            {
+                foreach (MyApp app in e.OldItems ?? Array.Empty<MyApp>())
+                    app.PropertyChanged -= OnAppPropertyChanged;
+                foreach (MyApp app in e.NewItems ?? Array.Empty<MyApp>())
+                    app.PropertyChanged += OnAppPropertyChanged;
+            }
+
+            RefreshSequence();
+            QueueSave();
+        }
+
+        private void OnAppPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MyApp.IsEnabled))
+                RefreshSequence();
+            if (MyApp.IsSaved(e.PropertyName!))
+                QueueSave();
+        }
+
+        /// <summary>
+        /// Makes the launch order match the list on screen, and numbers the apps that will launch.
+        /// </summary>
+        private void RefreshSequence()
+        {
+            int order = 0, number = 0;
+            foreach (var app in CurrentProfile?.Apps ?? Enumerable.Empty<MyApp>())
+            {
+                app.Order = order++;
+                app.LaunchNumber = app.IsEnabled ? ++number : 0;
+            }
+
+            OnPropertyChanged(nameof(Summary));
+            OnPropertyChanged(nameof(IsMissingElite));
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void QueueSave()
+        {
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
+
+        private async Task SaveProfilesAsync()
+        {
+            try
+            {
+                await _profileService.SaveProfilesAsync(Profiles);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Could not save profiles");
+                StatusMessage = $"Profiles not saved: {ex.Message}";
+            }
         }
 
         #endregion

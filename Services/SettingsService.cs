@@ -2,6 +2,7 @@ using Newtonsoft.Json;
 using Serilog;
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.Services
@@ -11,6 +12,9 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
     /// </summary>
     public class SettingsService : ISettingsService
     {
+        // Saves can overlap; writing the same file twice at once throws.
+        private readonly SemaphoreSlim _writeLock = new(1, 1);
+
         public async Task<Settings> LoadSettingsAsync()
         {
             Constants.EnsureAppDataFolderExists();
@@ -46,7 +50,7 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
             return new Settings
             {
                 CloseAllAppsOnExit = false,
-                Theme = "Light",
+                Theme = "Dark",
                 EliteInstallType = "Standard"
             };
         }
@@ -62,7 +66,15 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
 
             Log.Information("Settings JSON to save: {Json}", json);
 
-            await File.WriteAllTextAsync(Constants.SettingsPath, json);
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await File.WriteAllTextAsync(Constants.SettingsPath, json).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
 
             Log.Information("Settings saved to: {Path}", Constants.SettingsPath);
         }
@@ -85,7 +97,7 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
                 return settings ?? new Settings
                 {
                     CloseAllAppsOnExit = false,
-                    Theme = "Light",
+                    Theme = "Dark",
                     EliteInstallType = "Standard"
                 };
             }
@@ -95,7 +107,7 @@ namespace Elite_Dangerous_Addon_Launcher_V2.Services
                 return new Settings
                 {
                     CloseAllAppsOnExit = false,
-                    Theme = "Light",
+                    Theme = "Dark",
                     EliteInstallType = "Standard"
                 };
             }

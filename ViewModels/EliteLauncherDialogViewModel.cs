@@ -1,227 +1,78 @@
-using Elite_Dangerous_Addon_Launcher_V2.Commands;
-using Elite_Dangerous_Addon_Launcher_V2.Views;
-using Serilog;
-using System;
-using System.Windows.Input;
-using Microsoft.Win32;
+using System.IO;
+using Elite_Dangerous_Addon_Launcher_V2.Services;
 
 namespace Elite_Dangerous_Addon_Launcher_V2.ViewModels
 {
+    /// <summary>Chooses how Elite Dangerous is started for one profile.</summary>
     public class EliteLauncherDialogViewModel : ViewModelBase
     {
-        private EliteLauncherDialog.LauncherType _selectedLauncher;
-        private string _manualPath;
-        private bool _useAutoRun = true;
-        private bool _useAutoQuit = true;
-        private bool _useVrMode;
-        private bool _isEditing;
-        private MyApp _existingApp;
-        private string _currentConfigText;
-        private bool _showCurrentConfig;
-        private bool _showSteamWarning;
+        private readonly MyApp _app;
+        private EliteLauncherType _launcher;
+        private string _manualPath = "";
+        private string? _error;
 
-        public EliteLauncherDialogViewModel(bool isEditing = false, MyApp existingApp = null, string preferredLauncherType = "Standard")
+        public EliteLauncherDialogViewModel(MyApp app, bool isNew)
         {
-            _isEditing = isEditing;
-            _existingApp = existingApp;
+            _app = app;
+            IsNew = isNew;
+            _launcher = isNew ? EliteLauncherType.Standard : EliteApps.DetectType(app);
+            if (_launcher == EliteLauncherType.Manual)
+                _manualPath = Path.Combine(app.Path ?? "", app.ExeName ?? "");
 
-            // Initialize commands
-            SelectStandardCommand = new RelayCommand(_ => SelectLauncher(EliteLauncherDialog.LauncherType.Standard));
-            SelectSteamCommand = new RelayCommand(_ => SelectLauncher(EliteLauncherDialog.LauncherType.Steam));
-            SelectEpicCommand = new RelayCommand(_ => SelectLauncher(EliteLauncherDialog.LauncherType.Epic));
-            SelectLegendaryCommand = new RelayCommand(_ => SelectLauncher(EliteLauncherDialog.LauncherType.Legendary));
-            BrowseCommand = new RelayCommand(_ => BrowseForManual());
-
-            // Parse preferred launcher type
-            if (Enum.TryParse<EliteLauncherDialog.LauncherType>(preferredLauncherType, true, out var preferredType))
-            {
-                SelectedLauncher = preferredType;
-                Log.Debug("Successfully parsed '{PreferredLauncherType}' to {PreferredType}", preferredLauncherType, preferredType);
-            }
-            else
-            {
-                SelectedLauncher = EliteLauncherDialog.LauncherType.Standard;
-                Log.Debug("Failed to parse '{PreferredLauncherType}', using Standard fallback", preferredLauncherType);
-            }
-
-            // If editing, pre-populate with existing app settings
-            if (isEditing && existingApp != null)
-            {
-                Log.Debug("Editing existing app: Name='{Name}', ExeName='{ExeName}', WebAppURL='{WebAppURL}'",
-                    existingApp.Name, existingApp.ExeName, existingApp.WebAppURL);
-
-                // Parse arguments
-                if (!string.IsNullOrEmpty(existingApp.Args))
-                {
-                    UseAutoRun = existingApp.Args.Contains("/autorun");
-                    UseAutoQuit = existingApp.Args.Contains("/autoquit");
-                    UseVrMode = existingApp.Args.Contains("/vr");
-                }
-
-                // Detect current launcher type
-                var (currentType, displayText) = DetectCurrentLauncherType(existingApp);
-                SelectedLauncher = currentType;
-                CurrentConfigText = displayText;
-                ShowCurrentConfig = true;
-            }
+            AutoRun = isNew || EliteApps.HasFlag(app.Args, "/autorun");
+            AutoQuit = isNew || EliteApps.HasFlag(app.Args, "/autoquit");
+            Vr = EliteApps.HasFlag(app.Args, "/vr");
         }
 
-        #region Properties
+        public bool IsNew { get; }
+        public string Title => IsNew ? "Add Elite Dangerous" : "Edit Elite Dangerous";
+        public string SaveLabel => IsNew ? "Add Elite Dangerous" : "Save changes";
 
-        public EliteLauncherDialog.LauncherType SelectedLauncher
+        public EliteLauncherType Launcher
         {
-            get => _selectedLauncher;
+            get => _launcher;
             set
             {
-                if (SetProperty(ref _selectedLauncher, value))
+                if (SetProperty(ref _launcher, value))
                 {
-                    ShowSteamWarning = (value == EliteLauncherDialog.LauncherType.Steam);
+                    OnPropertyChanged(nameof(IsManual));
+                    OnPropertyChanged(nameof(OptionsMayNotApply));
+                    Error = null;
                 }
             }
         }
 
-        public string ManualPath
+        public bool IsManual => Launcher == EliteLauncherType.Manual;
+
+        /// <summary>Store launchers do not reliably pass switches on to edlaunch.exe.</summary>
+        public bool OptionsMayNotApply =>
+            Launcher is EliteLauncherType.Steam or EliteLauncherType.Epic or EliteLauncherType.Legendary;
+
+        public string ManualPath { get => _manualPath; set => SetProperty(ref _manualPath, value); }
+        public bool AutoRun { get; set; }
+        public bool AutoQuit { get; set; }
+        public bool Vr { get; set; }
+        public string? Error { get => _error; private set => SetProperty(ref _error, value); }
+
+        public bool Save()
         {
-            get => _manualPath;
-            set => SetProperty(ref _manualPath, value);
-        }
+            // Only these three switches are managed here. Anything else the user added stays.
+            var args = EliteApps.SetFlag(_app.Args, "/autorun", AutoRun);
+            args = EliteApps.SetFlag(args, "/autoquit", AutoQuit);
+            args = EliteApps.SetFlag(args, "/vr", Vr);
 
-        public bool UseAutoRun
-        {
-            get => _useAutoRun;
-            set => SetProperty(ref _useAutoRun, value);
-        }
-
-        public bool UseAutoQuit
-        {
-            get => _useAutoQuit;
-            set => SetProperty(ref _useAutoQuit, value);
-        }
-
-        public bool UseVrMode
-        {
-            get => _useVrMode;
-            set => SetProperty(ref _useVrMode, value);
-        }
-
-        public string CurrentConfigText
-        {
-            get => _currentConfigText;
-            set => SetProperty(ref _currentConfigText, value);
-        }
-
-        public bool ShowCurrentConfig
-        {
-            get => _showCurrentConfig;
-            set => SetProperty(ref _showCurrentConfig, value);
-        }
-
-        public bool ShowSteamWarning
-        {
-            get => _showSteamWarning;
-            set => SetProperty(ref _showSteamWarning, value);
-        }
-
-        public string DialogTitle => _isEditing ? "Edit Elite Dangerous" : "Add Elite Dangerous";
-
-        public string MainMessage => _isEditing
-            ? "How would you like to launch Elite Dangerous?"
-            : "Elite Dangerous was not found in this profile. How would you like to add it?";
-
-        #endregion
-
-        #region Commands
-
-        public ICommand SelectStandardCommand { get; }
-        public ICommand SelectSteamCommand { get; }
-        public ICommand SelectEpicCommand { get; }
-        public ICommand SelectLegendaryCommand { get; }
-        public ICommand BrowseCommand { get; }
-
-        #endregion
-
-        #region Methods
-
-        private void SelectLauncher(EliteLauncherDialog.LauncherType type)
-        {
-            SelectedLauncher = type;
-            Log.Information("Selected launcher type: {LauncherType}", type);
-        }
-
-        private void BrowseForManual()
-        {
-            var dialog = new OpenFileDialog
+            if (!EliteApps.Configure(_app, Launcher, ManualPath.Trim().Trim('"'), args))
             {
-                Filter = "Elite Dangerous|edlaunch.exe;EliteDangerous64.exe|All Executables|*.exe",
-                Title = "Select Elite Dangerous Executable"
-            };
-
-            if (dialog.ShowDialog() == true)
-            {
-                ManualPath = dialog.FileName;
-                SelectedLauncher = EliteLauncherDialog.LauncherType.Manual;
-                Log.Information("Manual path selected: {Path}", ManualPath);
-            }
-        }
-
-        public string GetArgumentsString()
-        {
-            string args = "";
-            if (UseAutoRun) args += " /autorun";
-            if (UseAutoQuit) args += " /autoquit";
-            if (UseVrMode) args += " /vr";
-            return args.Trim();
-        }
-
-        private (EliteLauncherDialog.LauncherType type, string displayText) DetectCurrentLauncherType(MyApp app)
-        {
-            var type = EliteLauncherDialog.LauncherType.Standard;
-            string displayText = "Standard Installation";
-            string pathInfo = "";
-
-            if (!string.IsNullOrEmpty(app.WebAppURL))
-            {
-                if (app.WebAppURL.Contains("steam://"))
-                {
-                    type = EliteLauncherDialog.LauncherType.Steam;
-                    displayText = "Steam Version";
-                    pathInfo = $"\nURL: {app.WebAppURL}";
-                }
-                else if (app.WebAppURL.Contains("epic"))
-                {
-                    type = EliteLauncherDialog.LauncherType.Epic;
-                    displayText = "Epic Games Launcher";
-                    pathInfo = $"\nURL: {app.WebAppURL}";
-                }
-                else if (app.WebAppURL.Contains("legendary"))
-                {
-                    type = EliteLauncherDialog.LauncherType.Legendary;
-                    displayText = "Legendary Launcher";
-                    pathInfo = $"\nURL: {app.WebAppURL}";
-                }
-            }
-            else if (!string.IsNullOrEmpty(app.ExeName))
-            {
-                if (app.ExeName.Equals("edlaunch.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    type = EliteLauncherDialog.LauncherType.Standard;
-                    displayText = "Standard Installation";
-                    string fullPath = System.IO.Path.Combine(app.Path, app.ExeName);
-                    pathInfo = $"\nPath: {fullPath}";
-                }
-                else
-                {
-                    type = EliteLauncherDialog.LauncherType.Manual;
-                    displayText = $"Manual Path ({app.ExeName})";
-                    string fullPath = System.IO.Path.Combine(app.Path, app.ExeName);
-                    pathInfo = $"\nPath: {fullPath}";
-                    ManualPath = fullPath;
-                }
+                Error = IsManual
+                    ? "No program at that path. Use Browse to find it."
+                    : "edlaunch.exe isn't in the usual Frontier or Steam folders. Choose \"Another location\" and browse to it.";
+                return false;
             }
 
-            return (type, $"Currently configured as: {displayText}{pathInfo}");
+            if (IsNew)
+                _app.Name = EliteApps.DefaultName(Launcher);
+            Error = null;
+            return true;
         }
-
-        #endregion
     }
 }
